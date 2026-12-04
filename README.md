@@ -57,7 +57,7 @@ Build and install with a single command:
 What `install.sh` configures:
 1. Builds the release binary (`lto = true`, `strip = true`) and installs it to `~/.local/bin/kquicklook`.
 2. Registers the "Quick Preview" Dolphin context menu service and `.desktop` entry.
-3. Binds `Space` in Dolphin to `copy_location` (backs up `~/.local/share/kxmlgui5/dolphin/dolphinui.rc` and uses `version="1"` so Dolphin's menus/toolbars are never overwritten).
+3. Binds `Space` in Dolphin to `copy_location` (backs up `~/.local/share/kxmlgui5/dolphin/dolphinui.rc` and `~/.local/share/kxmlgui6/dolphin/dolphinui.rc` and uses `version="1"` so Dolphin's menus/toolbars are never overwritten).
 4. Adds a KWin Wayland window rule (`kwinrulesrc`) for focus and keep-above behavior.
 5. Enables and starts `kquicklook-dolphin.service` under `background.slice` (`MemoryHigh=32M`).
 

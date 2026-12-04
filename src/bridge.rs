@@ -44,6 +44,7 @@ fn klipper_set(text: &str) {
     let _ = Command::new("busctl")
         .args([
             "--user",
+            "--",
             "call",
             "org.kde.klipper",
             "/klipper",
@@ -126,7 +127,7 @@ fn origin_of(path: &Path) -> Origin {
                 "s",
                 &url,
             ]) else {
-                break; // Window does not exist or method is unsupported
+                continue; // Window may not exist; check remaining window indices
             };
             any_answer = true;
             if first_data(&v).and_then(|b| b.as_bool()) == Some(true) {
@@ -262,7 +263,11 @@ pub fn run_dolphin_space_bridge() {
         }
 
         last_trigger = Some((path.clone(), Instant::now()));
-        let _ = Command::new(&exe_path).arg(&path).spawn();
+        if let Ok(mut child) = Command::new(&exe_path).arg(&path).spawn() {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
 
         if let Some(prev) = &last_user_content {
             if *prev != content {

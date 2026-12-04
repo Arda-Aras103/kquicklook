@@ -69,7 +69,7 @@ pub fn load_code_or_text(path: &Path, ext: &str) -> PreviewContent {
     for (line_num, line) in LinesWithEndings::from(&raw_text).enumerate() {
         // Line number column
         highlighted_sections.push((
-            Color32::from_rgb(95, 105, 118),
+            Color32::from_rgb(86, 95, 137),
             Color32::TRANSPARENT,
             format!("{:>4} │ ", line_num + 1),
         ));
@@ -87,7 +87,7 @@ pub fn load_code_or_text(path: &Path, ext: &str) -> PreviewContent {
             }
             Err(_) => {
                 highlighted_sections.push((
-                    Color32::from_rgb(220, 224, 230),
+                    Color32::from_rgb(192, 202, 245),
                     Color32::TRANSPARENT,
                     line.to_string(),
                 ));

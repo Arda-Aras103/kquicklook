@@ -12,3 +12,8 @@ target/
 
 # Backup files
 *.kquicklook-backup
+
+# Secrets & artifacts
+.env
+.env.*
+dist/

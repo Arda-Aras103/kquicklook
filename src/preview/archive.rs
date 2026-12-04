@@ -5,6 +5,8 @@ use std::path::Path;
 use std::process::Command;
 
 const MAX_LIST_ENTRIES: usize = 500;
+/// Cap total scanned entries so huge directories or compressed archives do not stall previews.
+const MAX_SCAN_ENTRIES: usize = 10_000;
 
 pub fn load_directory(path: &Path) -> PreviewContent {
     let Ok(read_dir) = std::fs::read_dir(path) else {
@@ -18,8 +20,13 @@ pub fn load_directory(path: &Path) -> PreviewContent {
     let mut dir_count = 0usize;
     let mut file_count = 0usize;
     let mut total_bytes = 0u64;
+    let mut truncated = false;
 
     for entry in read_dir.flatten() {
+        if dir_count + file_count >= MAX_SCAN_ENTRIES {
+            truncated = true;
+            break;
+        }
         let meta = entry.metadata().ok();
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
         let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -30,24 +37,22 @@ pub fn load_directory(path: &Path) -> PreviewContent {
             total_bytes += size;
         }
 
-        if entries.len() < MAX_LIST_ENTRIES {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let suffix = if is_dir { "/" } else { "" };
-            let size_label = if is_dir {
-                "Folder".to_string()
-            } else {
-                format_bytes(size)
-            };
-            entries.push((format!("{name}{suffix}"), size_label));
-        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let suffix = if is_dir { "/" } else { "" };
+        let size_label = if is_dir {
+            "Folder".to_string()
+        } else {
+            format_bytes(size)
+        };
+        entries.push((format!("{name}{suffix}"), size_label));
     }
 
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries.truncate(MAX_LIST_ENTRIES);
 
+    let plus = if truncated { "+" } else { "" };
     let summary = format!(
-        "Folder Summary: {} Subfolders, {} Files (Total: {})",
-        dir_count,
-        file_count,
+        "Folder Summary: {dir_count}{plus} Subfolders, {file_count}{plus} Files (Total: {})",
         format_bytes(total_bytes)
     );
 
@@ -95,6 +100,36 @@ pub fn load_zip_archive(path: &Path) -> PreviewContent {
     PreviewContent::DirectoryOrArchive { summary, entries }
 }
 
+fn read_tar_entries<R: std::io::Read>(
+    archive: &mut tar::Archive<R>,
+) -> Result<(Vec<(String, String)>, usize, u64, bool), String> {
+    let mut entries = Vec::new();
+    let mut total_count = 0usize;
+    let mut total_size = 0u64;
+    let mut truncated = false;
+
+    let iter = archive
+        .entries()
+        .map_err(|_| "Invalid or corrupted TAR archive.".to_string())?;
+    for entry_res in iter {
+        let entry = entry_res.map_err(|_| "Invalid or corrupted TAR archive.".to_string())?;
+        if total_count >= MAX_SCAN_ENTRIES {
+            truncated = true;
+            break;
+        }
+        total_count += 1;
+        let size = entry.size();
+        total_size = total_size.saturating_add(size);
+        if entries.len() < MAX_LIST_ENTRIES {
+            if let Ok(p) = entry.path() {
+                entries.push((p.display().to_string(), format_bytes(size)));
+            }
+        }
+    }
+
+    Ok((entries, total_count, total_size, truncated))
+}
+
 pub fn load_tar_archive(path: &Path) -> PreviewContent {
     let file_name = path
         .file_name()
@@ -120,48 +155,29 @@ pub fn load_tar_archive(path: &Path) -> PreviewContent {
         };
     };
 
-    let is_gzip = file_name.ends_with(".tar.gz")
-        || file_name.ends_with(".tgz")
-        || file_name.ends_with(".gz");
+    let is_gzip = file_name.ends_with(".tar.gz") || file_name.ends_with(".tgz");
 
-    let mut entries = Vec::new();
-    let mut total_count = 0usize;
-    let mut total_size = 0u64;
-
-    if is_gzip {
-        let gz = GzDecoder::new(file);
-        let mut archive = tar::Archive::new(gz);
-        if let Ok(iter) = archive.entries() {
-            for entry in iter.flatten() {
-                total_count += 1;
-                let size = entry.size();
-                total_size += size;
-                if entries.len() < MAX_LIST_ENTRIES {
-                    if let Ok(p) = entry.path() {
-                        entries.push((p.display().to_string(), format_bytes(size)));
-                    }
-                }
-            }
-        }
+    let parsed = if is_gzip {
+        let mut archive = tar::Archive::new(GzDecoder::new(file));
+        read_tar_entries(&mut archive)
     } else {
         let mut archive = tar::Archive::new(file);
-        if let Ok(iter) = archive.entries() {
-            for entry in iter.flatten() {
-                total_count += 1;
-                let size = entry.size();
-                total_size += size;
-                if entries.len() < MAX_LIST_ENTRIES {
-                    if let Ok(p) = entry.path() {
-                        entries.push((p.display().to_string(), format_bytes(size)));
-                    }
-                }
-            }
-        }
-    }
+        read_tar_entries(&mut archive)
+    };
 
+    let (entries, total_count, total_size, truncated) = match parsed {
+        Ok(res) => res,
+        Err(reason) => {
+            return PreviewContent::Unsupported {
+                reason,
+                hex_preview: String::new(),
+            };
+        }
+    };
+
+    let plus = if truncated { "+" } else { "" };
     let summary = format!(
-        "TAR Archive: {} items (Total Size: {})",
-        total_count,
+        "TAR Archive: {total_count}{plus} items (Total Size: {})",
         format_bytes(total_size)
     );
 

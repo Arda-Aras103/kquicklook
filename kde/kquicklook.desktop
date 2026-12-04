@@ -10,3 +10,4 @@ NoDisplay=true
 Categories=Utility;KDE;Qt;
 MimeType=all/all;inode/directory;
 StartupNotify=false
+StartupWMClass=kquicklook

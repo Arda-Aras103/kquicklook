@@ -280,13 +280,24 @@ impl QuickLookApp {
 
     fn configure_breeze_style(ctx: &egui::Context) {
         let mut visuals = egui::Visuals::dark();
-        // Match KDE Plasma Breeze Dark color palette
-        visuals.panel_fill = Color32::from_rgba_unmultiplied(32, 35, 40, 248);
-        visuals.window_fill = Color32::from_rgba_unmultiplied(32, 35, 40, 248);
-        visuals.extreme_bg_color = Color32::from_rgb(23, 26, 30);
-        visuals.selection.bg_fill = Color32::from_rgb(61, 174, 233); // Breeze blue accent
+        // Match Tokyo Night color palette
+        visuals.panel_fill = Color32::from_rgba_unmultiplied(26, 27, 38, 248);
+        visuals.window_fill = Color32::from_rgba_unmultiplied(26, 27, 38, 248);
+        visuals.extreme_bg_color = Color32::from_rgb(22, 22, 30);
+        visuals.faint_bg_color = Color32::from_rgb(31, 35, 53);
+        visuals.override_text_color = Some(Color32::from_rgb(192, 202, 245));
+        visuals.selection.bg_fill = Color32::from_rgb(40, 52, 87);
+        visuals.selection.stroke = Stroke::new(1.0_f32, Color32::from_rgb(122, 162, 247));
+        visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(22, 22, 30);
         visuals.widgets.noninteractive.bg_stroke =
-            Stroke::new(1.0_f32, Color32::from_rgb(58, 63, 70));
+            Stroke::new(1.0_f32, Color32::from_rgb(47, 53, 73));
+        visuals.widgets.inactive.bg_fill = Color32::from_rgb(36, 40, 59);
+        visuals.widgets.inactive.bg_stroke =
+            Stroke::new(1.0_f32, Color32::from_rgb(59, 66, 97));
+        visuals.widgets.hovered.bg_fill = Color32::from_rgb(40, 52, 87);
+        visuals.widgets.hovered.bg_stroke =
+            Stroke::new(1.0_f32, Color32::from_rgb(122, 162, 247));
+        visuals.widgets.active.bg_fill = Color32::from_rgb(51, 70, 124);
         ctx.set_visuals(visuals);
     }
 
@@ -354,7 +365,7 @@ impl QuickLookApp {
 
 impl eframe::App for QuickLookApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.12, 0.14, 0.16, 0.97]
+        [0.102, 0.106, 0.149, 0.97]
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -417,7 +428,7 @@ impl eframe::App for QuickLookApp {
                             RichText::new(&self.metadata.file_name)
                                 .strong()
                                 .size(15.0)
-                                .color(Color32::from_rgb(239, 240, 241)),
+                                .color(Color32::from_rgb(192, 202, 245)),
                         )
                         .sense(egui::Sense::click_and_drag()),
                     );
@@ -428,7 +439,7 @@ impl eframe::App for QuickLookApp {
                     // Right-aligned control buttons
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .button(RichText::new("×").color(Color32::from_rgb(237, 106, 94)))
+                            .button(RichText::new("×").color(Color32::from_rgb(247, 118, 142)))
                             .on_hover_text("Close (Space / Esc)")
                             .clicked()
                         {
@@ -438,7 +449,7 @@ impl eframe::App for QuickLookApp {
                         if ui
                             .button(
                                 RichText::new("Open With App")
-                                    .color(Color32::from_rgb(61, 174, 233)),
+                                    .color(Color32::from_rgb(122, 162, 247)),
                             )
                             .on_hover_text("Open in default application (Enter)")
                             .clicked()
@@ -483,7 +494,7 @@ impl eframe::App for QuickLookApp {
                             self.metadata.modified_str
                         ))
                         .size(12.0)
-                        .color(Color32::from_rgb(160, 168, 176)),
+                        .color(Color32::from_rgb(169, 177, 214)),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -494,7 +505,7 @@ impl eframe::App for QuickLookApp {
                                 self.siblings.len()
                             ))
                             .size(11.5)
-                            .color(Color32::from_rgb(125, 133, 144)),
+                            .color(Color32::from_rgb(86, 95, 137)),
                         );
                     });
                 });
@@ -591,7 +602,7 @@ impl QuickLookApp {
                     ui.label(
                         RichText::new(format!("Language / Format: {syntax_name}"))
                             .size(12.0)
-                            .color(Color32::from_rgb(61, 174, 233)),
+                            .color(Color32::from_rgb(122, 162, 247)),
                     );
                     if *truncated {
                         ui.label(
@@ -599,7 +610,7 @@ impl QuickLookApp {
                                 "Note: Showing first 128 KB to keep memory usage low",
                             )
                             .size(12.0)
-                            .color(Color32::from_rgb(246, 116, 0)),
+                            .color(Color32::from_rgb(224, 175, 104)),
                         );
                     }
                 });
@@ -721,7 +732,7 @@ impl QuickLookApp {
                     if !is_vid {
                         ui.add_space(6.0);
                         ui.heading(
-                            RichText::new(&title_clone).color(Color32::from_rgb(61, 174, 233)),
+                            RichText::new(&title_clone).color(Color32::from_rgb(122, 162, 247)),
                         );
                         ui.add_space(6.0);
                     }
@@ -752,8 +763,8 @@ impl QuickLookApp {
                     // Interactive Video Player Controls Bar
                     if let Some(player) = &mut self.video_player {
                         egui::Frame::none()
-                            .fill(Color32::from_rgb(24, 27, 32))
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(52, 57, 65)))
+                            .fill(Color32::from_rgb(22, 22, 30))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(47, 53, 73)))
                             .rounding(6.0)
                             .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                             .show(ui, |ui| {
@@ -800,7 +811,7 @@ impl QuickLookApp {
                                             ))
                                             .monospace()
                                             .size(12.0)
-                                            .color(Color32::from_rgb(180, 188, 198)),
+                                            .color(Color32::from_rgb(169, 177, 214)),
                                         );
                                     }
                                 });
@@ -822,7 +833,7 @@ impl QuickLookApp {
                                     RichText::new(k)
                                         .strong()
                                         .size(12.5)
-                                        .color(Color32::from_rgb(160, 168, 176)),
+                                        .color(Color32::from_rgb(169, 177, 214)),
                                 );
                                 ui.label(RichText::new(v).monospace().size(12.5));
                                 ui.end_row();
@@ -839,7 +850,7 @@ impl QuickLookApp {
                     RichText::new(summary)
                         .strong()
                         .size(14.0)
-                        .color(Color32::from_rgb(61, 174, 233)),
+                        .color(Color32::from_rgb(122, 162, 247)),
                 );
                 ui.separator();
 
@@ -892,7 +903,7 @@ impl QuickLookApp {
                                 RichText::new(hex_preview)
                                     .monospace()
                                     .size(12.5)
-                                    .color(Color32::from_rgb(190, 198, 206)),
+                                    .color(Color32::from_rgb(192, 202, 245)),
                             )
                             .selectable(true),
                         );
@@ -914,8 +925,8 @@ impl QuickLookApp {
             }
             *id += 1;
             egui::Frame::none()
-                .fill(Color32::from_rgb(26, 29, 34))
-                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(52, 57, 65)))
+                .fill(Color32::from_rgb(22, 22, 30))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(47, 53, 73)))
                 .rounding(4.0)
                 .inner_margin(egui::Margin::symmetric(8.0, 6.0))
                 .show(ui, |ui| {
@@ -926,9 +937,9 @@ impl QuickLookApp {
                             for (r_idx, row) in rows.iter().enumerate() {
                                 for cell in row {
                                     let color = if r_idx == 0 {
-                                        Color32::from_rgb(130, 200, 245)
+                                        Color32::from_rgb(125, 207, 255)
                                     } else {
-                                        Color32::from_rgb(220, 224, 230)
+                                        Color32::from_rgb(192, 202, 245)
                                     };
                                     let job = Self::markdown_inline_job(
                                         cell.trim(),
@@ -955,8 +966,8 @@ impl QuickLookApp {
                 if in_code_block {
                     let text = std::mem::take(&mut code_block_buf);
                     egui::Frame::none()
-                        .fill(Color32::from_rgb(21, 24, 28))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(52, 57, 65)))
+                        .fill(Color32::from_rgb(22, 22, 30))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(47, 53, 73)))
                         .rounding(5.0)
                         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
                         .show(ui, |ui| {
@@ -966,7 +977,7 @@ impl QuickLookApp {
                                     RichText::new(text.trim_end_matches('\n'))
                                         .monospace()
                                         .size(13.0)
-                                        .color(Color32::from_rgb(205, 214, 224)),
+                                        .color(Color32::from_rgb(192, 202, 245)),
                                 )
                                 .selectable(true),
                             );
@@ -1022,10 +1033,10 @@ impl QuickLookApp {
             // Headings (`# ` .. `###### `)
             if let Some((level, heading_text)) = Self::parse_heading(trimmed_start) {
                 let (size, color, top_space, sep) = match level {
-                    1 => (22.0, Color32::from_rgb(61, 174, 233), 8.0, true),
-                    2 => (18.5, Color32::from_rgb(130, 200, 245), 6.0, false),
-                    3 => (16.0, Color32::from_rgb(239, 240, 241), 4.0, false),
-                    _ => (14.5, Color32::from_rgb(200, 208, 218), 3.0, false),
+                    1 => (22.0, Color32::from_rgb(122, 162, 247), 8.0, true),
+                    2 => (18.5, Color32::from_rgb(125, 207, 255), 6.0, false),
+                    3 => (16.0, Color32::from_rgb(192, 202, 245), 4.0, false),
+                    _ => (14.5, Color32::from_rgb(169, 177, 214), 3.0, false),
                 };
                 ui.add_space(top_space);
                 let job = Self::markdown_inline_job(heading_text, size, color, true, false);
@@ -1045,12 +1056,12 @@ impl QuickLookApp {
                     ui.label(
                         RichText::new("▎ ")
                             .size(14.5)
-                            .color(Color32::from_rgb(61, 174, 233)),
+                            .color(Color32::from_rgb(122, 162, 247)),
                     );
                     let job = Self::markdown_inline_job(
                         quote,
                         14.0,
-                        Color32::from_rgb(180, 188, 198),
+                        Color32::from_rgb(169, 177, 214),
                         false,
                         true,
                     );
@@ -1081,12 +1092,12 @@ impl QuickLookApp {
                     ui.label(
                         RichText::new(format!("{pad}{marker}"))
                             .size(14.0)
-                            .color(Color32::from_rgb(61, 174, 233)),
+                            .color(Color32::from_rgb(122, 162, 247)),
                     );
                     let job = Self::markdown_inline_job(
                         item_text,
                         14.0,
-                        Color32::from_rgb(222, 226, 232),
+                        Color32::from_rgb(192, 202, 245),
                         false,
                         false,
                     );
@@ -1103,12 +1114,12 @@ impl QuickLookApp {
                         RichText::new(format!("{pad}{num_prefix}. "))
                             .strong()
                             .size(14.0)
-                            .color(Color32::from_rgb(61, 174, 233)),
+                            .color(Color32::from_rgb(122, 162, 247)),
                     );
                     let job = Self::markdown_inline_job(
                         rest,
                         14.0,
-                        Color32::from_rgb(222, 226, 232),
+                        Color32::from_rgb(192, 202, 245),
                         false,
                         false,
                     );
@@ -1121,7 +1132,7 @@ impl QuickLookApp {
             let job = Self::markdown_inline_job(
                 line,
                 14.0,
-                Color32::from_rgb(222, 226, 232),
+                Color32::from_rgb(192, 202, 245),
                 false,
                 false,
             );
@@ -1129,6 +1140,27 @@ impl QuickLookApp {
         }
 
         flush_table(ui, &mut table_rows, &mut table_id);
+        if in_code_block && !code_block_buf.is_empty() {
+            let text = std::mem::take(&mut code_block_buf);
+            egui::Frame::none()
+                .fill(Color32::from_rgb(22, 22, 30))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(47, 53, 73)))
+                .rounding(5.0)
+                .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text.trim_end_matches('\n'))
+                                .monospace()
+                                .size(13.0)
+                                .color(Color32::from_rgb(192, 202, 245)),
+                        )
+                        .selectable(true),
+                    );
+                });
+            ui.add_space(4.0);
+        }
     }
 
     fn parse_heading(line: &str) -> Option<(usize, &str)> {
@@ -1186,23 +1218,23 @@ impl QuickLookApp {
             };
 
             let color = if code {
-                Color32::from_rgb(246, 193, 119)
+                Color32::from_rgb(224, 175, 104)
             } else if link {
-                Color32::from_rgb(61, 174, 233)
+                Color32::from_rgb(122, 162, 247)
             } else if is_bold && !force_bold {
-                Color32::WHITE
+                Color32::from_rgb(192, 202, 245)
             } else {
                 base_color
             };
 
             let background = if code {
-                Color32::from_rgb(45, 50, 58)
+                Color32::from_rgb(36, 40, 59)
             } else {
                 Color32::TRANSPARENT
             };
 
             let underline = if link {
-                Stroke::new(1.0_f32, Color32::from_rgb(61, 174, 233))
+                Stroke::new(1.0_f32, Color32::from_rgb(122, 162, 247))
             } else {
                 Stroke::NONE
             };

@@ -171,9 +171,7 @@ impl PreviewLoader {
             }
             "rpm" => archive::load_rpm_package(path),
             "zip" => archive::load_zip_archive(path),
-            "tar" | "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "bz2" | "tbz2" => {
-                archive::load_tar_archive(path)
-            }
+            _ if is_tar_archive_path(path) => archive::load_tar_archive(path),
             _ => {
                 // Detect whether the file is text/code by checking for NUL bytes in the first 4 KB
                 if is_likely_text_file(path) {
@@ -188,6 +186,23 @@ impl PreviewLoader {
             }
         }
     }
+}
+
+fn is_tar_archive_path(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    name.ends_with(".tar")
+        || name.ends_with(".tar.gz")
+        || name.ends_with(".tgz")
+        || name.ends_with(".tar.xz")
+        || name.ends_with(".txz")
+        || name.ends_with(".tar.zst")
+        || name.ends_with(".tzst")
+        || name.ends_with(".tar.bz2")
+        || name.ends_with(".tbz2")
 }
 
 fn is_likely_text_file(path: &Path) -> bool {

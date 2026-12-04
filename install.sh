@@ -6,8 +6,10 @@ cd "$(dirname "$0")"
 BIN_DIR="$HOME/.local/bin"
 SERVICEMENU_DIR="$HOME/.local/share/kio/servicemenus"
 APP_DIR="$HOME/.local/share/applications"
-DOLPHIN_RC_DIR="$HOME/.local/share/kxmlgui5/dolphin"
-DOLPHIN_RC="$DOLPHIN_RC_DIR/dolphinui.rc"
+DOLPHIN_RC_DIRS=(
+    "$HOME/.local/share/kxmlgui5/dolphin"
+    "$HOME/.local/share/kxmlgui6/dolphin"
+)
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 
 if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "uninstall" ]; then
@@ -17,11 +19,66 @@ if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "uninstall" ]; then
           "$BIN_DIR/kquicklook" \
           "$SERVICEMENU_DIR/kquicklook-service.desktop" \
           "$APP_DIR/kquicklook.desktop"
-    if [ -f "$DOLPHIN_RC.kquicklook-backup" ]; then
-        mv "$DOLPHIN_RC.kquicklook-backup" "$DOLPHIN_RC"
-    else
-        rm -f "$DOLPHIN_RC"
+    for rc_dir in "${DOLPHIN_RC_DIRS[@]}"; do
+        rc_file="$rc_dir/dolphinui.rc"
+        if [ -f "$rc_file.kquicklook-backup" ]; then
+            mv "$rc_file.kquicklook-backup" "$rc_file"
+        else
+            rm -f "$rc_file"
+        fi
+    done
+
+    # Remove KWin window rule (kquicklook-focus)
+    RULE_ID="kquicklook-focus"
+    if command -v kreadconfig6 >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/null 2>&1; then
+        for list_key in Order rules; do
+            rules="$(kreadconfig6 --file kwinrulesrc --group General --key "$list_key" || true)"
+            new_rules="$(printf '%s' "$rules" | tr ',' '\n' | grep -vxF "$RULE_ID" | paste -sd, - || true)"
+            if [ "$new_rules" != "$rules" ]; then
+                if [ -n "$new_rules" ]; then
+                    kwriteconfig6 --file kwinrulesrc --group General --key "$list_key" "$new_rules"
+                    if [ "$list_key" = "rules" ]; then
+                        kwriteconfig6 --file kwinrulesrc --group General --key count \
+                            "$(printf '%s' "$new_rules" | tr ',' '\n' | grep -c .)"
+                    fi
+                else
+                    kwriteconfig6 --file kwinrulesrc --group General --key "$list_key" --delete
+                    if [ "$list_key" = "rules" ]; then
+                        kwriteconfig6 --file kwinrulesrc --group General --key count 0
+                    fi
+                fi
+            fi
+        done
+        for k in Description wmclass wmclassmatch fsplevel fsplevelrule acceptfocus acceptfocusrule above aboverule skiptaskbar skiptaskbarrule; do
+            kwriteconfig6 --file kwinrulesrc --group "$RULE_ID" --key "$k" --delete
+        done
     fi
+    KWIN_RC="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
+    if [ -f "$KWIN_RC" ]; then
+        python3 - "$KWIN_RC" "$RULE_ID" << 'PYEOF'
+import sys
+rc_path, rule_id = sys.argv[1], sys.argv[2]
+with open(rc_path, "r", encoding="utf-8") as f:
+    lines = f.readlines()
+out = []
+in_target = False
+target_hdr = f"[{rule_id}]"
+for line in lines:
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        in_target = (stripped == target_hdr)
+        if in_target:
+            continue
+    if not in_target:
+        out.append(line)
+with open(rc_path, "w", encoding="utf-8") as f:
+    f.writelines(out)
+PYEOF
+    fi
+    if command -v busctl >/dev/null 2>&1; then
+        busctl --user call org.kde.KWin /KWin org.kde.KWin reconfigure >/dev/null 2>&1 || true
+    fi
+
     systemctl --user daemon-reload >/dev/null 2>&1 || true
     echo "KQuickLook removed. Restart Dolphin to restore default Space shortcut."
     exit 0
@@ -76,14 +133,16 @@ echo "[3/6] Dolphin service menu registered."
 # When the local file has a lower version, only its <ActionProperties> (shortcuts) are merged
 # into Dolphin's own UI definition. Therefore we write shortcut-only files with version="1"
 # so Dolphin's menus and toolbars are NEVER wiped out.
-mkdir -p "$DOLPHIN_RC_DIR"
+for rc_dir in "${DOLPHIN_RC_DIRS[@]}"; do
+    rc_file="$rc_dir/dolphinui.rc"
+    mkdir -p "$rc_dir"
 
-if [ -f "$DOLPHIN_RC" ] && [ ! -f "$DOLPHIN_RC.kquicklook-backup" ]; then
-    cp "$DOLPHIN_RC" "$DOLPHIN_RC.kquicklook-backup"
-    echo "      Backed up existing Dolphin shortcut config: $DOLPHIN_RC.kquicklook-backup"
-fi
+    if [ -f "$rc_file" ] && [ ! -f "$rc_file.kquicklook-backup" ]; then
+        cp "$rc_file" "$rc_file.kquicklook-backup"
+        echo "      Backed up existing Dolphin shortcut config: $rc_file.kquicklook-backup"
+    fi
 
-python3 - "$DOLPHIN_RC" << 'PYEOF'
+    python3 - "$rc_file" << 'PYEOF'
 import os, sys
 import xml.etree.ElementTree as ET
 
@@ -114,7 +173,7 @@ def set_shortcut(name, sc):
             return
     ET.SubElement(ap, "Action", {"name": name, "shortcut": sc})
 
-set_shortcut("toggle_selection_mode", "")
+set_shortcut("toggle_selection_mode", "none")
 set_shortcut("copy_location", "Space; Ctrl+Alt+C")
 
 body = ET.tostring(root, encoding="unicode")
@@ -123,6 +182,7 @@ with open(rc_path, "w", encoding="utf-8") as f:
     f.write(body)
     f.write("\n")
 PYEOF
+done
 echo "[4/6] Dolphin shortcut configured (Space -> KQuickLook)."
 
 # --- KWin window rule ---
@@ -130,16 +190,27 @@ echo "[4/6] Dolphin shortcut configured (Space -> KQuickLook)."
 # (focus stealing prevention). This rule forces focus and "keep above" specifically for KQuickLook.
 if command -v kwriteconfig6 >/dev/null 2>&1 && command -v kreadconfig6 >/dev/null 2>&1; then
     RULE_ID="kquicklook-focus"
-    rules="$(kreadconfig6 --file kwinrulesrc --group General --key rules)"
-    case ",$rules," in
-        *",$RULE_ID,"*) ;;
-        *)
-            if [ -z "$rules" ]; then rules="$RULE_ID"; else rules="$rules,$RULE_ID"; fi
-            kwriteconfig6 --file kwinrulesrc --group General --key rules "$rules"
-            kwriteconfig6 --file kwinrulesrc --group General --key count \
-                "$(printf '%s' "$rules" | tr ',' '\n' | grep -c .)"
-            ;;
-    esac
+    order_val="$(kreadconfig6 --file kwinrulesrc --group General --key Order || true)"
+    rules_val="$(kreadconfig6 --file kwinrulesrc --group General --key rules || true)"
+    if [ -n "$order_val" ] || [ -z "$rules_val" ]; then
+        case ",$order_val," in
+            *",$RULE_ID,"*) ;;
+            *)
+                new_order="${order_val:+$order_val,}$RULE_ID"
+                kwriteconfig6 --file kwinrulesrc --group General --key Order "$new_order"
+                ;;
+        esac
+    else
+        case ",$rules_val," in
+            *",$RULE_ID,"*) ;;
+            *)
+                new_rules="${rules_val:+$rules_val,}$RULE_ID"
+                kwriteconfig6 --file kwinrulesrc --group General --key rules "$new_rules"
+                kwriteconfig6 --file kwinrulesrc --group General --key count \
+                    "$(printf '%s' "$new_rules" | tr ',' '\n' | grep -c .)"
+                ;;
+        esac
+    fi
     kw() { kwriteconfig6 --file kwinrulesrc --group "$RULE_ID" --key "$1" "$2"; }
     kw Description "KQuickLook preview window"
     kw wmclass "kquicklook";  kw wmclassmatch 1        # exact match
@@ -177,12 +248,12 @@ WantedBy=graphical-session.target
 EOF
 
 if command -v systemctl >/dev/null 2>&1; then
-    systemctl --user daemon-reload
+    systemctl --user daemon-reload || true
     # Clean up legacy default.target symlink if present
     systemctl --user disable kquicklook-dolphin.service >/dev/null 2>&1 || true
     rm -f "$SYSTEMD_USER_DIR/default.target.wants/kquicklook-dolphin.service"
-    systemctl --user enable kquicklook-dolphin.service
-    systemctl --user restart kquicklook-dolphin.service
+    systemctl --user enable kquicklook-dolphin.service || true
+    systemctl --user restart kquicklook-dolphin.service || true
 fi
 
 echo "[6/6] Installation complete!"

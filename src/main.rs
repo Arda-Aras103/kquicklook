@@ -14,11 +14,34 @@ use std::thread;
 
 fn socket_path() -> PathBuf {
     if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
-        PathBuf::from(runtime_dir).join("kquicklook.sock")
-    } else {
-        let user = env::var("USER").unwrap_or_else(|_| "user".to_string());
-        PathBuf::from(format!("/tmp/kquicklook-{user}.sock"))
+        if !runtime_dir.is_empty() {
+            return PathBuf::from(runtime_dir).join("kquicklook.sock");
+        }
     }
+    let raw_user = env::var("USER").unwrap_or_else(|_| "user".to_string());
+    let user: String = raw_user
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let user = if user.is_empty() { "user" } else { &user };
+    let dir = PathBuf::from(format!("/tmp/kquicklook-{user}"));
+    if !dir.exists() {
+        use std::os::unix::fs::DirBuilderExt;
+        let _ = std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&dir);
+    } else {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    dir.join("kquicklook.sock")
 }
 
 /// Sends a command to an already running kquicklook instance if one exists.
@@ -61,49 +84,77 @@ fn parse_path_candidate(raw: &str) -> Option<PathBuf> {
 }
 
 fn url_decode(input: &str) -> String {
-    let mut bytes = Vec::with_capacity(input.len());
-    let mut chars = input.as_bytes().iter().copied();
-    while let Some(b) = chars.next() {
-        if b == b'%' {
-            let hi = chars.next();
-            let lo = chars.next();
-            if let (Some(h), Some(l)) = (hi, lo) {
-                let hex = [h, l];
-                if let Ok(s) = std::str::from_utf8(&hex) {
-                    if let Ok(val) = u8::from_str_radix(s, 16) {
-                        bytes.push(val);
-                        continue;
-                    }
+    let raw = input.as_bytes();
+    let mut bytes = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            let hex = [raw[i + 1], raw[i + 2]];
+            if let Ok(s) = std::str::from_utf8(&hex) {
+                if let Ok(val) = u8::from_str_radix(s, 16) {
+                    bytes.push(val);
+                    i += 3;
+                    continue;
                 }
             }
-            bytes.push(b'%');
-        } else {
-            bytes.push(b);
         }
+        bytes.push(raw[i]);
+        i += 1;
     }
     String::from_utf8_lossy(&bytes).into_owned()
+}
+
+#[derive(Debug, PartialEq)]
+enum CliAction {
+    Help,
+    Daemon,
+    Preview(Option<PathBuf>),
+}
+
+fn parse_cli_args(args: &[String]) -> CliAction {
+    let mut after_sep = false;
+    let mut target: Option<&String> = None;
+
+    for arg in args {
+        if !after_sep {
+            if arg == "--" {
+                after_sep = true;
+                continue;
+            }
+            if arg == "--help" || arg == "-h" {
+                return CliAction::Help;
+            }
+            if arg == "--daemon" {
+                return CliAction::Daemon;
+            }
+        }
+        if target.is_none() {
+            target = Some(arg);
+        }
+    }
+
+    let path = target.map(|a| parse_path_candidate(a).unwrap_or_else(|| PathBuf::from(a)));
+    CliAction::Preview(path)
 }
 
 fn main() -> eframe::Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
 
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("KQuickLook - Lightweight Quick Preview Utility for KDE Plasma");
-        println!("Usage:");
-        println!("  kquicklook <file_path>    Preview file (updates if open; closes if same file)");
-        println!("  kquicklook                Close open preview window");
-        println!("  kquicklook --daemon       Dolphin Spacebar bridge (no GUI loaded)");
-        return Ok(());
-    }
-
-    if args.iter().any(|a| a == "--daemon") {
-        bridge::run_dolphin_space_bridge();
-        return Ok(());
-    }
-
-    let requested_path: Option<PathBuf> = args
-        .first()
-        .map(|a| parse_path_candidate(a).unwrap_or_else(|| PathBuf::from(a)));
+    let requested_path = match parse_cli_args(&args) {
+        CliAction::Help => {
+            println!("KQuickLook - Lightweight Quick Preview Utility for KDE Plasma");
+            println!("Usage:");
+            println!("  kquicklook [--] <file_path>    Preview file (updates if open; closes if same file)");
+            println!("  kquicklook                     Close open preview window");
+            println!("  kquicklook --daemon            Dolphin Spacebar bridge (no GUI loaded)");
+            return Ok(());
+        }
+        CliAction::Daemon => {
+            bridge::run_dolphin_space_bridge();
+            return Ok(());
+        }
+        CliAction::Preview(path) => path,
+    };
 
     // If an instance is already running, forward the signal and exit immediately
     if try_send_to_existing_instance(requested_path.as_deref()) {
@@ -163,7 +214,8 @@ fn main() -> eframe::Result<()> {
                                 let _ = tx.send(IpcCommand::Toggle);
                                 ctx.request_repaint();
                             } else if let Some(rest) = line.strip_prefix("OPEN:") {
-                                let _ = tx.send(IpcCommand::Open(PathBuf::from(rest.trim())));
+                                let trimmed = rest.trim_end_matches(&['\r', '\n'][..]);
+                                let _ = tx.send(IpcCommand::Open(PathBuf::from(trimmed)));
                                 ctx.request_repaint();
                             }
                         }
@@ -190,6 +242,8 @@ mod tests {
             url_decode(encoded),
             "/home/user/Documents/Desktop File Ü.pdf"
         );
+        assert_eq!(url_decode("/tmp/100%_done.png"), "/tmp/100%_done.png");
+        assert_eq!(url_decode("/tmp/file%2"), "/tmp/file%2");
     }
 
     #[test]
@@ -204,5 +258,29 @@ mod tests {
     fn test_parse_path_candidate_nonexistent() {
         assert!(parse_path_candidate("/nonexistent/path/123456789.xyz").is_none());
         assert!(parse_path_candidate("   ").is_none());
+    }
+
+    #[test]
+    fn test_parse_cli_args_end_of_options() {
+        assert_eq!(
+            parse_cli_args(&["--help".into()]),
+            CliAction::Help
+        );
+        assert_eq!(
+            parse_cli_args(&["--daemon".into()]),
+            CliAction::Daemon
+        );
+        assert_eq!(
+            parse_cli_args(&["--".into(), "/tmp/example.png".into()]),
+            CliAction::Preview(Some(PathBuf::from("/tmp/example.png")))
+        );
+        assert_eq!(
+            parse_cli_args(&["--".into(), "--daemon".into()]),
+            CliAction::Preview(Some(PathBuf::from("--daemon")))
+        );
+        assert_eq!(
+            parse_cli_args(&["--".into()]),
+            CliAction::Preview(None)
+        );
     }
 }

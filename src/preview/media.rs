@@ -58,6 +58,39 @@ pub struct VideoPlayer {
     frame_rx: Option<Receiver<(Vec<u8>, f64)>>,
     stop_flag: Arc<AtomicBool>,
     children: Arc<Mutex<Vec<Child>>>,
+    spawn_lock: Arc<Mutex<()>>,
+}
+
+fn kill_children(children: Vec<Child>) {
+    for mut child in children {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn drain_and_kill(children_arc: &Mutex<Vec<Child>>) {
+    let list: Vec<Child> = children_arc
+        .lock()
+        .map(|mut list| list.drain(..).collect())
+        .unwrap_or_default();
+    if !list.is_empty() {
+        kill_children(list);
+    }
+}
+
+fn push_or_kill(
+    children_arc: &Mutex<Vec<Child>>,
+    stop_flag: &AtomicBool,
+    mut new_children: Vec<Child>,
+) -> bool {
+    if let Ok(mut list) = children_arc.lock() {
+        if !stop_flag.load(Ordering::SeqCst) {
+            list.append(&mut new_children);
+            return true;
+        }
+    }
+    kill_children(new_children);
+    false
 }
 
 impl VideoPlayer {
@@ -85,6 +118,7 @@ impl VideoPlayer {
             frame_rx: None,
             stop_flag: Arc::new(AtomicBool::new(false)),
             children: Arc::new(Mutex::new(Vec::new())),
+            spawn_lock: Arc::new(Mutex::new(())),
         };
         player.start_stream(0.0);
         player
@@ -139,19 +173,26 @@ impl VideoPlayer {
         }
     }
 
+    fn drain_children(&self) -> Vec<Child> {
+        self.children
+            .lock()
+            .map(|mut list| list.drain(..).collect())
+            .unwrap_or_default()
+    }
+
     pub fn stop_stream(&mut self) {
         self.stop_flag.store(true, Ordering::SeqCst);
         self.frame_rx = None;
-        if let Ok(mut list) = self.children.lock() {
-            for mut child in list.drain(..) {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+        let old_children = self.drain_children();
+        if !old_children.is_empty() {
+            thread::spawn(move || kill_children(old_children));
         }
     }
 
     fn start_stream(&mut self, start_sec: f64) {
-        self.stop_stream();
+        self.stop_flag.store(true, Ordering::SeqCst);
+        self.frame_rx = None;
+        let old_children = self.drain_children();
 
         let stop_flag = Arc::new(AtomicBool::new(false));
         self.stop_flag = stop_flag.clone();
@@ -159,20 +200,94 @@ impl VideoPlayer {
         let (tx, rx) = mpsc::sync_channel::<(Vec<u8>, f64)>(2);
         self.frame_rx = Some(rx);
 
-        let seek_str = format!("{start_sec:.2}");
+        let path = self.path.clone();
+        let ctx = self.ctx.clone();
+        let is_video = self.is_video;
+        let muted = self.muted;
+        let dur = self.duration;
+        let w = self.width;
+        let h = self.height;
+        let children_arc = Arc::clone(&self.children);
+        let spawn_lock = Arc::clone(&self.spawn_lock);
 
-        if !self.is_video {
-            if !self.muted {
-                if let Ok(mut list) = self.children.lock() {
-                    if let Some(aud) = spawn_audio_process(&self.path, &seek_str) {
-                        list.extend(aud);
-                    }
+        thread::spawn(move || {
+            let seek_str = format!("{start_sec:.2}");
+
+            // Reap previous stream processes and spawn new ones off the UI thread.
+            let vid_stdout = {
+                let _guard = spawn_lock.lock();
+                kill_children(old_children);
+                if stop_flag.load(Ordering::SeqCst) {
+                    return;
                 }
-            }
-            let ctx = self.ctx.clone();
-            let dur = self.duration;
-            let start_instant = std::time::Instant::now();
-            thread::spawn(move || {
+
+                if !is_video {
+                    if !muted {
+                        if let Some(aud) = spawn_audio_process(&path, &seek_str) {
+                            if !push_or_kill(&children_arc, &stop_flag, aud) {
+                                return;
+                            }
+                        }
+                    }
+                    None
+                } else {
+                    let vid_child = Command::new("ffmpeg")
+                        .args([
+                            "-loglevel",
+                            "quiet",
+                            "-hwaccel",
+                            "auto",
+                            "-threads",
+                            "2",
+                            "-ss",
+                            &seek_str,
+                            "-re",
+                            "-i",
+                        ])
+                        .arg(&path)
+                        .args([
+                            "-an",
+                            "-vf",
+                            &format!("scale={w}:{h}:flags=fast_bilinear"),
+                            "-r",
+                            &VIDEO_FPS.to_string(),
+                            "-f",
+                            "rawvideo",
+                            "-pix_fmt",
+                            "rgba",
+                            "-",
+                        ])
+                        .stdin(Stdio::null())
+                        .stdout(Stdio::piped())
+                        .stderr(Stdio::null())
+                        .spawn();
+
+                    let Ok(mut vid_proc) = vid_child else {
+                        return;
+                    };
+                    let Some(stdout) = vid_proc.stdout.take() else {
+                        kill_children(vec![vid_proc]);
+                        return;
+                    };
+
+                    if !push_or_kill(&children_arc, &stop_flag, vec![vid_proc]) {
+                        return;
+                    }
+
+                    if !muted {
+                        if let Some(aud) = spawn_audio_process(&path, &seek_str) {
+                            if !push_or_kill(&children_arc, &stop_flag, aud) {
+                                return;
+                            }
+                        }
+                    }
+
+                    Some(stdout)
+                }
+            };
+
+            if !is_video {
+                let start_instant = std::time::Instant::now();
                 loop {
                     if stop_flag.load(Ordering::Relaxed) {
                         break;
@@ -189,64 +304,15 @@ impl VideoPlayer {
                     }
                     ctx.request_repaint();
                 }
-            });
-            return;
-        }
-
-        let w = self.width;
-        let h = self.height;
-
-        let vid_child = Command::new("ffmpeg")
-            .args([
-                "-loglevel",
-                "quiet",
-                "-hwaccel",
-                "auto",
-                "-threads",
-                "2",
-                "-ss",
-                &seek_str,
-                "-re",
-                "-i",
-            ])
-            .arg(&self.path)
-            .args([
-                "-an",
-                "-vf",
-                &format!("scale={w}:{h}:flags=fast_bilinear"),
-                "-r",
-                &VIDEO_FPS.to_string(),
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "rgba",
-                "-",
-            ])
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn();
-
-        let Ok(mut vid_proc) = vid_child else {
-            return;
-        };
-        let Some(mut stdout) = vid_proc.stdout.take() else {
-            let _ = vid_proc.kill();
-            return;
-        };
-
-        if let Ok(mut list) = self.children.lock() {
-            list.push(vid_proc);
-            if !self.muted {
-                if let Some(aud) = spawn_audio_process(&self.path, &seek_str) {
-                    list.extend(aud);
-                }
+                drain_and_kill(&children_arc);
+                return;
             }
-        }
 
-        let ctx = self.ctx.clone();
-        let frame_bytes = w * h * 4;
-        thread::spawn(move || {
+            let Some(mut stdout) = vid_stdout else {
+                drain_and_kill(&children_arc);
+                return;
+            };
+            let frame_bytes = w * h * 4;
             let mut frame_idx = 0u64;
             loop {
                 if stop_flag.load(Ordering::Relaxed) {
@@ -265,13 +331,16 @@ impl VideoPlayer {
                 }
                 ctx.request_repaint();
             }
+            drain_and_kill(&children_arc);
         });
     }
 }
 
 impl Drop for VideoPlayer {
     fn drop(&mut self) {
-        self.stop_stream();
+        self.stop_flag.store(true, Ordering::SeqCst);
+        self.frame_rx = None;
+        kill_children(self.drain_children());
     }
 }
 

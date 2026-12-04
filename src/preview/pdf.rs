@@ -33,14 +33,9 @@ pub fn load_pdf_preview(path: &Path, page: usize) -> PreviewContent {
     }
 
     if let Ok(out) = Command::new("pdftotext")
-        .args([
-            "-f",
-            &safe_page.to_string(),
-            "-l",
-            &safe_page.to_string(),
-            path.to_str().unwrap_or(""),
-            "-",
-        ])
+        .args(["-f", &safe_page.to_string(), "-l", &safe_page.to_string()])
+        .arg(path)
+        .arg("-")
         .output()
     {
         if out.status.success() {

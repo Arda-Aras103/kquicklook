@@ -111,6 +111,18 @@ pub fn load_gif(path: &Path) -> PreviewContent {
     }
 }
 
+fn demultiply_rgba(rgba: &mut [u8]) {
+    for px in rgba.chunks_exact_mut(4) {
+        let a = px[3];
+        if a > 0 && a < 255 {
+            let a16 = a as u16;
+            for ch in &mut px[..3] {
+                *ch = (((*ch as u16) * 255 + (a16 / 2)) / a16).min(255) as u8;
+            }
+        }
+    }
+}
+
 pub fn load_svg_image(path: &Path) -> PreviewContent {
     let Ok(svg_bytes) = std::fs::read(path) else {
         return PreviewContent::Unsupported {
@@ -131,11 +143,15 @@ pub fn load_svg_image(path: &Path) -> PreviewContent {
     let orig_w = size.width().max(1.0) as u32;
     let orig_h = size.height().max(1.0) as u32;
 
-    // Scale SVG to ~1200px for crisp rendering
+    // Scale SVG to ~1200px while ensuring both dimensions stay within MAX_PREVIEW_DIM without cropping
     let target_max = 1200.0_f32;
-    let scale = (target_max / size.width().max(size.height())).clamp(0.5, 4.0);
-    let render_w = ((size.width() * scale) as u32).clamp(1, MAX_PREVIEW_DIM);
-    let render_h = ((size.height() * scale) as u32).clamp(1, MAX_PREVIEW_DIM);
+    let max_dim = MAX_PREVIEW_DIM as f32;
+    let max_scale = (max_dim / size.width().max(1.0)).min(max_dim / size.height().max(1.0));
+    let scale = (target_max / size.width().max(size.height()).max(1.0))
+        .clamp(0.5, 4.0)
+        .min(max_scale);
+    let render_w = ((size.width() * scale).round() as u32).clamp(1, MAX_PREVIEW_DIM);
+    let render_h = ((size.height() * scale).round() as u32).clamp(1, MAX_PREVIEW_DIM);
 
     let Some(mut pixmap) = tiny_skia::Pixmap::new(render_w, render_h) else {
         return PreviewContent::Unsupported {
@@ -147,8 +163,11 @@ pub fn load_svg_image(path: &Path) -> PreviewContent {
     let transform = tiny_skia::Transform::from_scale(scale, scale);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
 
+    let mut rgba = pixmap.take();
+    demultiply_rgba(&mut rgba);
+
     PreviewContent::Image {
-        rgba: pixmap.take(),
+        rgba,
         width: render_w as usize,
         height: render_h as usize,
         original_dimensions: (orig_w, orig_h),
@@ -212,6 +231,30 @@ mod tests {
                 assert_eq!(frames[0].1, 50);
             }
             _ => panic!("Should have loaded as animated GIF"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_svg_large_scaling_and_demultiply() {
+        let mut buf = vec![128u8, 0, 0, 128];
+        demultiply_rgba(&mut buf);
+        assert_eq!(buf, vec![255, 0, 0, 128]);
+
+        let path = std::env::temp_dir().join("kquicklook_large_svg_test.svg");
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="1000"><rect width="5000" height="1000" fill="red" fill-opacity="0.5"/></svg>"#;
+        std::fs::write(&path, svg).unwrap();
+        match load_svg_image(&path) {
+            PreviewContent::Image {
+                rgba,
+                width,
+                height,
+                ..
+            } => {
+                assert_eq!((width, height), (1920, 384));
+                assert!(rgba[0] >= 250, "expected demultiplied red, got {}", rgba[0]);
+            }
+            _ => panic!("Failed to load large SVG"),
         }
         let _ = std::fs::remove_file(&path);
     }
