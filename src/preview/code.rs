@@ -50,12 +50,17 @@ pub fn load_code_or_text(path: &Path, ext: &str) -> PreviewContent {
     let ss = SYNTAX_SET.get_or_init(SyntaxSet::load_defaults_newlines);
     let ts = THEME_SET.get_or_init(ThemeSet::load_defaults);
 
+    let (fallback_ext, custom_label) = dev_syntax_fallback(path, ext);
     let syntax = ss
         .find_syntax_for_file(path)
         .ok()
         .flatten()
         .or_else(|| ss.find_syntax_by_extension(ext))
+        .or_else(|| fallback_ext.and_then(|e| ss.find_syntax_by_extension(e)))
         .unwrap_or_else(|| ss.find_syntax_plain_text());
+    let syntax_name = custom_label
+        .map(str::to_string)
+        .unwrap_or_else(|| syntax.name.clone());
 
     let theme = ts
         .themes
@@ -98,8 +103,28 @@ pub fn load_code_or_text(path: &Path, ext: &str) -> PreviewContent {
     PreviewContent::Code {
         highlighted_sections,
         raw_text,
-        syntax_name: syntax.name.clone(),
+        syntax_name,
         truncated,
         is_markdown,
+    }
+}
+
+fn dev_syntax_fallback(path: &Path, ext: &str) -> (Option<&'static str>, Option<&'static str>) {
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if fname == "justfile" || fname == ".justfile" {
+        return (Some("mk"), Some("Justfile"));
+    }
+    if fname == ".env" || fname.starts_with(".env.") || fname == ".envrc" {
+        return (Some("sh"), Some("Env / Shell"));
+    }
+    match ext {
+        "tf" | "tfvars" | "hcl" => (Some("groovy"), Some("Terraform / HCL")),
+        "dbml" => (Some("js"), Some("DBML Schema")),
+        "just" => (Some("mk"), Some("Justfile")),
+        _ => (None, None),
     }
 }

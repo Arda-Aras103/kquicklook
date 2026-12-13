@@ -3,6 +3,7 @@ pub mod code;
 pub mod image;
 pub mod media;
 pub mod pdf;
+pub mod table;
 
 use eframe::egui::Color32;
 use std::fs::File;
@@ -66,6 +67,10 @@ impl FileMetadata {
                 "zip" | "tar" | "gz" | "tgz" | "xz" | "txz" | "zst" | "tzst" | "bz2" | "tbz2" => {
                     "Archive File".to_string()
                 }
+                "csv" => "CSV Table".to_string(),
+                "tsv" => "TSV Table".to_string(),
+                "tf" | "tfvars" | "hcl" => "Terraform / HCL".to_string(),
+                "dbml" => "DBML Schema".to_string(),
                 "rs" | "py" | "js" | "ts" | "c" | "cpp" | "h" | "go" | "sh" | "json" | "toml"
                 | "yaml" | "yml" | "md" | "html" | "css" | "xml" | "sql" => {
                     format!("{} Source / Text", ext.to_uppercase())
@@ -129,6 +134,12 @@ pub enum PreviewContent {
         summary: String,
         entries: Vec<(String, String)>,
     },
+    Table {
+        summary: String,
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+        truncated: bool,
+    },
     Unsupported {
         reason: String,
         hex_preview: String,
@@ -171,6 +182,8 @@ impl PreviewLoader {
             }
             "rpm" => archive::load_rpm_package(path),
             "zip" => archive::load_zip_archive(path),
+            "csv" => table::load_delimited_table(path, false),
+            "tsv" => table::load_delimited_table(path, true),
             _ if is_tar_archive_path(path) => archive::load_tar_archive(path),
             _ => {
                 // Detect whether the file is text/code by checking for NUL bytes in the first 4 KB

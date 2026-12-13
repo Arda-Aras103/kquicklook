@@ -881,6 +881,80 @@ impl QuickLookApp {
                     });
             }
 
+            PreviewContent::Table {
+                summary,
+                headers,
+                rows,
+                truncated,
+            } => {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(summary)
+                            .strong()
+                            .size(14.0)
+                            .color(Color32::from_rgb(122, 162, 247)),
+                    );
+                    if *truncated {
+                        ui.label(
+                            RichText::new("• Preview truncated")
+                                .size(12.0)
+                                .color(Color32::from_rgb(224, 175, 104)),
+                        );
+                    }
+                });
+                ui.separator();
+
+                if headers.is_empty() {
+                    ui.label(RichText::new("No rows to display.").color(Color32::GRAY));
+                } else {
+                    egui::ScrollArea::both()
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            egui::Grid::new("delimited_table_grid")
+                                .striped(true)
+                                .num_columns(headers.len() + 1)
+                                .spacing([16.0, 5.0])
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        RichText::new("#")
+                                            .monospace()
+                                            .strong()
+                                            .size(12.0)
+                                            .color(Color32::from_rgb(86, 95, 137)),
+                                    );
+                                    for h in headers {
+                                        ui.label(
+                                            RichText::new(h)
+                                                .monospace()
+                                                .strong()
+                                                .size(12.5)
+                                                .color(Color32::from_rgb(122, 162, 247)),
+                                        );
+                                    }
+                                    ui.end_row();
+
+                                    for (idx, row) in rows.iter().enumerate() {
+                                        ui.label(
+                                            RichText::new(format!("{}", idx + 1))
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(Color32::from_rgb(86, 95, 137)),
+                                        );
+                                        for cell in row {
+                                            ui.label(
+                                                RichText::new(cell)
+                                                    .monospace()
+                                                    .size(12.5)
+                                                    .color(Color32::from_rgb(192, 202, 245)),
+                                            );
+                                        }
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+                }
+            }
+
             PreviewContent::Unsupported { reason, hex_preview } => {
                 ui.vertical_centered(|ui| {
                     ui.add_space(16.0);
