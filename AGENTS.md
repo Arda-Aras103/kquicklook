@@ -1,4 +1,4 @@
-# KQuickLook Project Rules (`projects/kquicklook/`)
+# KQuickLook Project Rules (`projects/desktop/kquicklook/`)
 
 - **Build & Verify:** Run `cargo test --quiet` and `cargo build --release` (or `cargo check`) after any Rust source change under `src/`.
 - **Dolphin `dolphinui.rc` Safety:** Shortcut overrides in `~/.local/share/{kxmlgui5,kxmlgui6}/dolphin/dolphinui.rc` MUST parse existing XML, merge `<ActionProperties scheme="Default">` (`toggle_selection_mode="none"`, `copy_location="Space; Ctrl+Alt+C"`), and preserve `version="1"` when `<MenuBar>`/`<ToolBar>` are absent so Dolphin never wipes default menus or other shortcuts.
