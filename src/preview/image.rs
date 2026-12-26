@@ -112,7 +112,7 @@ pub fn load_gif(path: &Path) -> PreviewContent {
 }
 
 fn demultiply_rgba(rgba: &mut [u8]) {
-    for px in rgba.chunks_exact_mut(4) {
+    for px in rgba.as_chunks_mut::<4>().0 {
         let a = px[3];
         if a > 0 && a < 255 {
             let a16 = a as u16;

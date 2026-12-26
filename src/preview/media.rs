@@ -502,9 +502,9 @@ fn extract_audio_cover_or_waveform(path: &Path) -> Option<(Vec<u8>, usize, usize
     None
 }
 
-fn extract_ffprobe_metadata(
-    path: &Path,
-) -> (Vec<(String, String)>, f64, Option<(u32, u32)>) {
+type FfprobeMetadata = (Vec<(String, String)>, f64, Option<(u32, u32)>);
+
+fn extract_ffprobe_metadata(path: &Path) -> FfprobeMetadata {
     let Ok(out) = Command::new("ffprobe")
         .args([
             "-v",

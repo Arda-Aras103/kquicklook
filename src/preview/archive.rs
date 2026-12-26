@@ -100,9 +100,11 @@ pub fn load_zip_archive(path: &Path) -> PreviewContent {
     PreviewContent::DirectoryOrArchive { summary, entries }
 }
 
+type TarEntriesResult = (Vec<(String, String)>, usize, u64, bool);
+
 fn read_tar_entries<R: std::io::Read>(
     archive: &mut tar::Archive<R>,
-) -> Result<(Vec<(String, String)>, usize, u64, bool), String> {
+) -> Result<TarEntriesResult, String> {
     let mut entries = Vec::new();
     let mut total_count = 0usize;
     let mut total_size = 0u64;

@@ -5,9 +5,6 @@
 
 **KQuickLook** is a low-memory, single-instance file preview utility written in Rust (`egui`/`eframe`) that brings macOS QuickLook (`Space` to preview) to KDE Plasma and Dolphin on Wayland and X11.
 
-<!-- Demo preview placeholder: Place your recorded recording into assets/demo.gif -->
-<!-- ![KQuickLook Demo](assets/demo.gif) -->
-
 ## Architecture & Data Flow
 
 ```mermaid
@@ -25,7 +22,8 @@ flowchart LR
 ## Supported Formats
 
 - **Images:** PNG, JPG, WebP, animated GIF, BMP, ICO, TIFF, SVG. Applies EXIF orientation, downscales oversized images, and frees the CPU buffer immediately after uploading to GPU texture memory.
-- **Code & Text:** Syntax highlighting via `syntect`, JSON pretty-printing, and Markdown rendering (capped at 128 KB for instant load).
+- **Code & Text:** Syntax highlighting via `syntect` (with dev-file fallbacks for `Justfile`/`.just`, `.env*`/`.envrc`, `.tf`/`.tfvars`/`.hcl`, and `.dbml`), JSON pretty-printing, and Markdown rendering (capped at 128 KB for instant load).
+- **Tables:** CSV and TSV tabular preview with automatic delimiter detection (comma, semicolon, or tab; capped at 256 KB / 250 rows × 40 columns).
 - **PDF:** Page navigation and zooming via `pdftoppm` (`poppler-utils`), with `pdfinfo`/`pdftotext` fallback.
 - **Audio & Video:** Hardware-accelerated (`-hwaccel auto`) video/audio streaming via `ffmpeg` + PipeWire (`pw-play`), cover art/waveform generation, and `ffprobe` stream metadata.
 - **Packages, Folders & Archives:** Directory summaries, Fedora `.rpm` package metadata and file lists (`rpm -qip`), `.zip`, `.tar`, `.tar.gz`, `.tar.xz`, `.tar.zst`, and `.tar.bz2`.
