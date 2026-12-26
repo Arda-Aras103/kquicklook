@@ -1,12 +1,15 @@
 mod app;
 mod bridge;
 mod fonts;
+mod markdown;
+mod navigation;
 mod preview;
 
 use app::{IpcCommand, QuickLookApp};
 use eframe::egui;
 use std::env;
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -44,11 +47,27 @@ fn socket_path() -> PathBuf {
     dir.join("kquicklook.sock")
 }
 
-/// Sends a command to an already running kquicklook instance if one exists.
-/// Returns `true` on success so the new process can exit immediately without consuming RAM.
-fn try_send_to_existing_instance(target_path: Option<&Path>) -> bool {
-    let sock = socket_path();
-    if let Ok(mut stream) = UnixStream::connect(&sock) {
+fn lock_path_for(sock_path: &Path) -> PathBuf {
+    let mut name = sock_path.as_os_str().to_os_string();
+    name.push(".lock");
+    PathBuf::from(name)
+}
+
+fn acquire_lockfile(lock_path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .mode(0o600)
+        .open(lock_path)?;
+    file.lock()?;
+    Ok(file)
+}
+
+fn try_send_command(sock: &Path, target_path: Option<&Path>) -> bool {
+    if let Ok(mut stream) = UnixStream::connect(sock) {
         let msg = match target_path {
             Some(p) => format!("OPEN:{}\n", p.display()),
             None => "TOGGLE\n".to_string(),
@@ -57,9 +76,66 @@ fn try_send_to_existing_instance(target_path: Option<&Path>) -> bool {
             return true;
         }
     }
-    // Remove stale socket file if connection failed
-    let _ = std::fs::remove_file(&sock);
     false
+}
+
+struct SingleInstanceSocket {
+    sock_path: PathBuf,
+    lock_path: PathBuf,
+    listener: Option<UnixListener>,
+}
+
+impl SingleInstanceSocket {
+    fn take_listener(&mut self) -> Option<UnixListener> {
+        self.listener.take()
+    }
+}
+
+impl Drop for SingleInstanceSocket {
+    fn drop(&mut self) {
+        drop(self.listener.take());
+        let _lock = acquire_lockfile(&self.lock_path).ok();
+        let _ = std::fs::remove_file(&self.sock_path);
+    }
+}
+
+enum InstanceAcquisition {
+    /// An already-running instance accepted the forwarded command.
+    Forwarded,
+    /// No running instance exists and no file path was specified.
+    NoTarget,
+    /// This process acquired ownership of the single-instance Unix socket.
+    Acquired(SingleInstanceSocket),
+}
+
+/// Coordinates single-instance handoff using an advisory `flock` lockfile so
+/// simultaneous launches cannot race on stale-socket removal or `bind`.
+fn acquire_or_forward(sock_path: &Path, target_path: Option<&Path>) -> InstanceAcquisition {
+    let lock_path = lock_path_for(sock_path);
+    let _lock = acquire_lockfile(&lock_path).ok();
+
+    if try_send_command(sock_path, target_path) {
+        return InstanceAcquisition::Forwarded;
+    }
+
+    // Connection failed: socket is absent or stale from a previously exited process.
+    let _ = std::fs::remove_file(sock_path);
+
+    if target_path.is_none() {
+        return InstanceAcquisition::NoTarget;
+    }
+
+    let listener = UnixListener::bind(sock_path).ok();
+    if listener.is_some() {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(sock_path, std::fs::Permissions::from_mode(0o600));
+    }
+
+    InstanceAcquisition::Acquired(SingleInstanceSocket {
+        sock_path: sock_path.to_path_buf(),
+        lock_path,
+        listener,
+    })
 }
 
 /// Converts a CLI argument (plain path or `file://` URI) into a filesystem path.
@@ -156,13 +232,18 @@ fn main() -> eframe::Result<()> {
         CliAction::Preview(path) => path,
     };
 
-    // If an instance is already running, forward the signal and exit immediately
-    if try_send_to_existing_instance(requested_path.as_deref()) {
-        return Ok(());
-    }
+    // Atomically forward to an existing instance or acquire the single-instance Unix socket
+    let sock = socket_path();
+    let mut instance = match acquire_or_forward(&sock, requested_path.as_deref()) {
+        InstanceAcquisition::Forwarded => return Ok(()),
+        InstanceAcquisition::NoTarget => {
+            eprintln!("KQuickLook: No file specified to preview. Usage: kquicklook <file>");
+            return Ok(());
+        }
+        InstanceAcquisition::Acquired(guard) => guard,
+    };
 
     let Some(initial_path) = requested_path else {
-        eprintln!("KQuickLook: No file specified to preview. Usage: kquicklook <file>");
         return Ok(());
     };
 
@@ -171,14 +252,11 @@ fn main() -> eframe::Result<()> {
         eprintln!(
             "KQuickLook: No usable TTF/OTF font found on the system (fontconfig / fc-match)."
         );
+        drop(instance);
         std::process::exit(1);
     };
 
-    // Create single-instance Unix socket
-    let sock = socket_path();
-    let _ = std::fs::remove_file(&sock);
-    let listener = UnixListener::bind(&sock).ok();
-
+    let listener = instance.take_listener();
     let (tx, rx) = mpsc::channel::<IpcCommand>();
 
     let viewport = egui::ViewportBuilder::default()
@@ -197,8 +275,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
 
-    let sock_cleanup = sock.clone();
-    let result = eframe::run_native(
+    eframe::run_native(
         "KQuickLook",
         native_options,
         Box::new(move |cc| {
@@ -225,10 +302,7 @@ fn main() -> eframe::Result<()> {
 
             Ok(Box::new(QuickLookApp::new(cc.egui_ctx.clone(), initial_path, rx)))
         }),
-    );
-
-    let _ = std::fs::remove_file(&sock_cleanup);
-    result
+    )
 }
 
 #[cfg(test)]
@@ -282,5 +356,94 @@ mod tests {
             parse_cli_args(&["--".into()]),
             CliAction::Preview(None)
         );
+    }
+
+    #[test]
+    fn test_socket_concurrent_launch_has_single_winner() {
+        use std::sync::{Arc, Barrier};
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("kql_sock_race_{}_{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("kquicklook.sock");
+
+        const CONTENDERS: usize = 6;
+        let barrier = Arc::new(Barrier::new(CONTENDERS));
+        let mut handles = Vec::new();
+
+        for i in 0..CONTENDERS {
+            let b = Arc::clone(&barrier);
+            let s = sock.clone();
+            handles.push(thread::spawn(move || {
+                let target = PathBuf::from(format!("/tmp/file_{i}.txt"));
+                b.wait();
+                acquire_or_forward(&s, Some(&target))
+            }));
+        }
+
+        let mut winners = Vec::new();
+        let mut forwarded = 0usize;
+        for h in handles {
+            match h.join().unwrap() {
+                InstanceAcquisition::Acquired(guard) => winners.push(guard),
+                InstanceAcquisition::Forwarded => forwarded += 1,
+                InstanceAcquisition::NoTarget => panic!("unexpected NoTarget"),
+            }
+        }
+
+        assert_eq!(winners.len(), 1, "exactly one contender must bind the socket");
+        assert_eq!(forwarded, CONTENDERS - 1);
+
+        // Verify all forwarded commands arrived on the single winning listener
+        let mut winner = winners.pop().unwrap();
+        let listener = winner.take_listener().expect("winner must own listener");
+        listener.set_nonblocking(true).unwrap();
+
+        let mut received = Vec::new();
+        for _ in 0..forwarded {
+            let (stream, _) = listener.accept().expect("queued forwarded connection");
+            let mut reader = BufReader::new(stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert!(line.starts_with("OPEN:/tmp/file_"));
+            received.push(line);
+        }
+        assert_eq!(received.len(), CONTENDERS - 1);
+
+        drop(listener);
+        drop(winner);
+        assert!(!sock.exists(), "socket file should be removed on guard drop");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_socket_recovers_from_stale_file() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!("kql_sock_stale_{}_{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sock = dir.join("kquicklook.sock");
+
+        // Create a stale file where the socket lives
+        std::fs::write(&sock, b"stale").unwrap();
+
+        let target = PathBuf::from("/tmp/sample.rs");
+        let acquired = acquire_or_forward(&sock, Some(&target));
+        match acquired {
+            InstanceAcquisition::Acquired(mut guard) => {
+                assert!(guard.take_listener().is_some());
+            }
+            _ => panic!("expected stale socket to be replaced and acquired"),
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -128,3 +128,129 @@ fn dev_syntax_fallback(path: &Path, ext: &str) -> (Option<&'static str>, Option<
         _ => (None, None),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn unique_temp_file(name: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!("kql_code_{}_{nanos}_{name}", std::process::id()))
+    }
+
+    #[test]
+    fn test_dev_syntax_fallback() {
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/Justfile"), ""),
+            (Some("mk"), Some("Justfile"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/.justfile"), ""),
+            (Some("mk"), Some("Justfile"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/tasks.just"), "just"),
+            (Some("mk"), Some("Justfile"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/.env"), ""),
+            (Some("sh"), Some("Env / Shell"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/.env.production"), "production"),
+            (Some("sh"), Some("Env / Shell"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/repo/.envrc"), ""),
+            (Some("sh"), Some("Env / Shell"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/infra/main.tf"), "tf"),
+            (Some("groovy"), Some("Terraform / HCL"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/infra/prod.tfvars"), "tfvars"),
+            (Some("groovy"), Some("Terraform / HCL"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/infra/app.hcl"), "hcl"),
+            (Some("groovy"), Some("Terraform / HCL"))
+        );
+        assert_eq!(
+            dev_syntax_fallback(Path::new("/db/schema.dbml"), "dbml"),
+            (Some("js"), Some("DBML Schema"))
+        );
+        assert_eq!(dev_syntax_fallback(Path::new("/src/main.rs"), "rs"), (None, None));
+    }
+
+    #[test]
+    fn test_json_pretty_print() {
+        let path = unique_temp_file("minified.json");
+        std::fs::write(&path, r#"{"b":2,"a":[1,true]}"#).unwrap();
+
+        match load_code_or_text(&path, "json") {
+            PreviewContent::Code {
+                raw_text,
+                truncated,
+                is_markdown,
+                highlighted_sections,
+                ..
+            } => {
+                assert!(!truncated);
+                assert!(!is_markdown);
+                assert!(!highlighted_sections.is_empty());
+                assert!(raw_text.contains('\n'), "JSON should be pretty-printed");
+                assert!(raw_text.contains("  \"b\": 2"));
+            }
+            _ => panic!("expected Code preview for JSON"),
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_text_truncation_cap() {
+        let path = unique_temp_file("large.txt");
+        let oversized = "a".repeat(MAX_TEXT_BYTES + 2048);
+        std::fs::write(&path, &oversized).unwrap();
+
+        match load_code_or_text(&path, "txt") {
+            PreviewContent::Code {
+                raw_text,
+                truncated,
+                ..
+            } => {
+                assert!(truncated);
+                assert_eq!(raw_text.len(), MAX_TEXT_BYTES);
+            }
+            _ => panic!("expected Code preview for oversized text"),
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_markdown_flag_detected() {
+        let path = unique_temp_file("notes.md");
+        std::fs::write(&path, "# Hello\n\nBody text").unwrap();
+
+        match load_code_or_text(&path, "md") {
+            PreviewContent::Code {
+                is_markdown,
+                raw_text,
+                ..
+            } => {
+                assert!(is_markdown);
+                assert!(raw_text.contains("# Hello"));
+            }
+            _ => panic!("expected Code preview for markdown"),
+        }
+
+        let _ = std::fs::remove_file(&path);
+    }
+}
