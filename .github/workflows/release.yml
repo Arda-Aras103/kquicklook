@@ -11,8 +11,7 @@ on:
         required: true
         default: "v0.2.0"
 
-permissions:
-  contents: write
+permissions: {}
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,14 +20,18 @@ jobs:
   release-fedora:
     name: Build & Publish Release (Fedora x86_64)
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     container:
-      image: fedora:latest
+      image: fedora:43
     steps:
       - name: Install Fedora dependencies
         run: |
           dnf install -y gcc cargo rust git fontconfig google-noto-sans-vf-fonts tar gzip rpm gh
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Build optimized release binary
         run: cargo build --release
@@ -41,14 +44,14 @@ jobs:
           if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
             TAG="${INPUT_TAG}"
           fi
-          STAGE="kquicklook-${TAG}-fedora-x86_64"
+          STAGE="lynkeus-${TAG}-fedora-x86_64"
           mkdir -p "${STAGE}"
-          cp target/release/kquicklook "${STAGE}/"
+          cp target/release/lynkeus "${STAGE}/"
           cp install.sh README.md LICENSE "${STAGE}/"
           cp -r kde "${STAGE}/"
           tar -czf "${STAGE}.tar.gz" "${STAGE}"
-          cp target/release/kquicklook kquicklook-linux-x86_64
-          sha256sum "${STAGE}.tar.gz" kquicklook-linux-x86_64 > SHA256SUMS.txt
+          cp target/release/lynkeus lynkeus-linux-x86_64
+          sha256sum "${STAGE}.tar.gz" lynkeus-linux-x86_64 > SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
@@ -63,8 +66,8 @@ jobs:
           gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || \
             gh release create "${TAG}" \
               --repo "${GITHUB_REPOSITORY}" \
-              kquicklook-*-fedora-x86_64.tar.gz \
-              kquicklook-linux-x86_64 \
+              lynkeus-*-fedora-x86_64.tar.gz \
+              lynkeus-linux-x86_64 \
               SHA256SUMS.txt \
-              --title "KQuickLook ${TAG}" \
+              --title "Lynkeus ${TAG}" \
               --generate-notes

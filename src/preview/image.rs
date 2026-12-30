@@ -188,7 +188,7 @@ mod tests {
     #[test]
     fn test_exif_orientation_applied() {
         // 2x1 JPEG + EXIF Orientation=6 (90° CW) -> should decode as 1x2
-        let dir = std::env::temp_dir().join("kquicklook_exif_test.jpg");
+        let dir = std::env::temp_dir().join("lynkeus_exif_test.jpg");
         let img = image::RgbImage::from_pixel(2, 1, image::Rgb([200, 10, 10]));
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
@@ -215,7 +215,7 @@ mod tests {
     fn test_animated_gif() {
         use image::codecs::gif::GifEncoder;
         use image::{Delay, Frame, RgbaImage};
-        let path = std::env::temp_dir().join("kquicklook_anim_test.gif");
+        let path = std::env::temp_dir().join("lynkeus_anim_test.gif");
         {
             let file = File::create(&path).unwrap();
             let mut enc = GifEncoder::new(file);
@@ -241,7 +241,7 @@ mod tests {
         demultiply_rgba(&mut buf);
         assert_eq!(buf, vec![255, 0, 0, 128]);
 
-        let path = std::env::temp_dir().join("kquicklook_large_svg_test.svg");
+        let path = std::env::temp_dir().join("lynkeus_large_svg_test.svg");
         let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="5000" height="1000"><rect width="5000" height="1000" fill="red" fill-opacity="0.5"/></svg>"#;
         std::fs::write(&path, svg).unwrap();
         match load_svg_image(&path) {

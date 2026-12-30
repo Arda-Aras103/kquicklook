@@ -13,23 +13,23 @@ DOLPHIN_RC_DIRS=(
 SYSTEMD_USER_DIR="$HOME/.config/systemd/user"
 
 if [ "${1:-}" = "--uninstall" ] || [ "${1:-}" = "uninstall" ]; then
-    echo "Uninstalling KQuickLook..."
-    systemctl --user disable --now kquicklook-dolphin.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_USER_DIR/kquicklook-dolphin.service" \
-          "$BIN_DIR/kquicklook" \
-          "$SERVICEMENU_DIR/kquicklook-service.desktop" \
-          "$APP_DIR/kquicklook.desktop"
+    echo "Uninstalling Lynkeus..."
+    systemctl --user disable --now lynkeus-dolphin.service >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_USER_DIR/lynkeus-dolphin.service" \
+          "$BIN_DIR/lynkeus" \
+          "$SERVICEMENU_DIR/lynkeus-service.desktop" \
+          "$APP_DIR/lynkeus.desktop"
     for rc_dir in "${DOLPHIN_RC_DIRS[@]}"; do
         rc_file="$rc_dir/dolphinui.rc"
-        if [ -f "$rc_file.kquicklook-backup" ]; then
-            mv "$rc_file.kquicklook-backup" "$rc_file"
+        if [ -f "$rc_file.lynkeus-backup" ]; then
+            mv "$rc_file.lynkeus-backup" "$rc_file"
         else
             rm -f "$rc_file"
         fi
     done
 
-    # Remove KWin window rule (kquicklook-focus)
-    RULE_ID="kquicklook-focus"
+    # Remove KWin window rule (lynkeus-focus)
+    RULE_ID="lynkeus-focus"
     if command -v kreadconfig6 >/dev/null 2>&1 && command -v kwriteconfig6 >/dev/null 2>&1; then
         for list_key in Order rules; do
             rules="$(kreadconfig6 --file kwinrulesrc --group General --key "$list_key" || true)"
@@ -80,12 +80,12 @@ PYEOF
     fi
 
     systemctl --user daemon-reload >/dev/null 2>&1 || true
-    echo "KQuickLook removed. Restart Dolphin to restore default Space shortcut."
+    echo "Lynkeus removed. Restart Dolphin to restore default Space shortcut."
     exit 0
 fi
 
 echo "======================================================"
-echo "  KQuickLook - KDE Plasma Installer Script (Rust)     "
+echo "  Lynkeus - KDE Plasma Installer Script (Rust)     "
 echo "======================================================"
 
 if command -v dnf >/dev/null 2>&1; then
@@ -100,9 +100,9 @@ if command -v dnf >/dev/null 2>&1; then
 fi
 
 mkdir -p "$BIN_DIR"
-if [ -x "./kquicklook" ] && [ ! -d "src" ]; then
-    echo "[1/6] Using prebuilt KQuickLook binary from release archive..."
-    install -m 755 ./kquicklook "$BIN_DIR/kquicklook"
+if [ -x "./lynkeus" ] && [ ! -d "src" ]; then
+    echo "[1/6] Using prebuilt Lynkeus binary from release archive..."
+    install -m 755 ./lynkeus "$BIN_DIR/lynkeus"
 else
     if ! command -v cargo >/dev/null 2>&1; then
         echo "ERROR: 'cargo' (Rust compiler) not found."
@@ -112,18 +112,18 @@ else
         fi
         exit 1
     fi
-    echo "[1/6] Building KQuickLook (release)..."
+    echo "[1/6] Building Lynkeus (release)..."
     cargo build --release
-    install -m 755 target/release/kquicklook "$BIN_DIR/kquicklook"
+    install -m 755 target/release/lynkeus "$BIN_DIR/lynkeus"
 fi
-echo "[2/6] Binary installed: $BIN_DIR/kquicklook ($(du -h "$BIN_DIR/kquicklook" | cut -f1))"
+echo "[2/6] Binary installed: $BIN_DIR/lynkeus ($(du -h "$BIN_DIR/lynkeus" | cut -f1))"
 
 # Dolphin context menu (Plasma 6) and desktop application entry
 mkdir -p "$SERVICEMENU_DIR" "$APP_DIR"
 
-sed "s|Exec=kquicklook %f|Exec=$BIN_DIR/kquicklook %f|g" kde/kquicklook-service.desktop > "$SERVICEMENU_DIR/kquicklook-service.desktop"
-chmod +x "$SERVICEMENU_DIR/kquicklook-service.desktop"
-sed "s|Exec=kquicklook %f|Exec=$BIN_DIR/kquicklook %f|g" kde/kquicklook.desktop > "$APP_DIR/kquicklook.desktop"
+sed "s|Exec=lynkeus %f|Exec=$BIN_DIR/lynkeus %f|g" kde/lynkeus-service.desktop > "$SERVICEMENU_DIR/lynkeus-service.desktop"
+chmod +x "$SERVICEMENU_DIR/lynkeus-service.desktop"
+sed "s|Exec=lynkeus %f|Exec=$BIN_DIR/lynkeus %f|g" kde/lynkeus.desktop > "$APP_DIR/lynkeus.desktop"
 echo "[3/6] Dolphin service menu registered."
 
 # --- Dolphin shortcuts ---
@@ -137,9 +137,9 @@ for rc_dir in "${DOLPHIN_RC_DIRS[@]}"; do
     rc_file="$rc_dir/dolphinui.rc"
     mkdir -p "$rc_dir"
 
-    if [ -f "$rc_file" ] && [ ! -f "$rc_file.kquicklook-backup" ]; then
-        cp "$rc_file" "$rc_file.kquicklook-backup"
-        echo "      Backed up existing Dolphin shortcut config: $rc_file.kquicklook-backup"
+    if [ -f "$rc_file" ] && [ ! -f "$rc_file.lynkeus-backup" ]; then
+        cp "$rc_file" "$rc_file.lynkeus-backup"
+        echo "      Backed up existing Dolphin shortcut config: $rc_file.lynkeus-backup"
     fi
 
     python3 - "$rc_file" << 'PYEOF'
@@ -183,13 +183,13 @@ with open(rc_path, "w", encoding="utf-8") as f:
     f.write("\n")
 PYEOF
 done
-echo "[4/6] Dolphin shortcut configured (Space -> KQuickLook)."
+echo "[4/6] Dolphin shortcut configured (Space -> Lynkeus)."
 
 # --- KWin window rule ---
 # Under Wayland, KWin may refuse focus to windows spawned by background processes
-# (focus stealing prevention). This rule forces focus and "keep above" specifically for KQuickLook.
+# (focus stealing prevention). This rule forces focus and "keep above" specifically for Lynkeus.
 if command -v kwriteconfig6 >/dev/null 2>&1 && command -v kreadconfig6 >/dev/null 2>&1; then
-    RULE_ID="kquicklook-focus"
+    RULE_ID="lynkeus-focus"
     order_val="$(kreadconfig6 --file kwinrulesrc --group General --key Order || true)"
     rules_val="$(kreadconfig6 --file kwinrulesrc --group General --key rules || true)"
     if [ -n "$order_val" ] || [ -z "$rules_val" ]; then
@@ -212,8 +212,8 @@ if command -v kwriteconfig6 >/dev/null 2>&1 && command -v kreadconfig6 >/dev/nul
         esac
     fi
     kw() { kwriteconfig6 --file kwinrulesrc --group "$RULE_ID" --key "$1" "$2"; }
-    kw Description "KQuickLook preview window"
-    kw wmclass "kquicklook";  kw wmclassmatch 1        # exact match
+    kw Description "Lynkeus preview window"
+    kw wmclass "lynkeus";  kw wmclassmatch 1        # exact match
     kw fsplevel 0;            kw fsplevelrule 2        # focus stealing prevention: none (force)
     kw acceptfocus true;      kw acceptfocusrule 2
     kw above true;            kw aboverule 2           # keep above
@@ -229,9 +229,9 @@ fi
 # are ready, and stops when the session ends. Placed in background.slice for Fedora uresourced.
 mkdir -p "$SYSTEMD_USER_DIR"
 
-cat << EOF > "$SYSTEMD_USER_DIR/kquicklook-dolphin.service"
+cat << EOF > "$SYSTEMD_USER_DIR/lynkeus-dolphin.service"
 [Unit]
-Description=KQuickLook Dolphin Spacebar Bridge
+Description=Lynkeus Dolphin Spacebar Bridge
 PartOf=graphical-session.target
 After=graphical-session.target plasma-workspace.target
 
@@ -239,7 +239,7 @@ After=graphical-session.target plasma-workspace.target
 Type=simple
 Slice=background.slice
 MemoryHigh=32M
-ExecStart=$BIN_DIR/kquicklook --daemon
+ExecStart=$BIN_DIR/lynkeus --daemon
 Restart=on-failure
 RestartSec=2
 
@@ -250,13 +250,13 @@ EOF
 if command -v systemctl >/dev/null 2>&1; then
     systemctl --user daemon-reload || true
     # Clean up legacy default.target symlink if present
-    systemctl --user disable kquicklook-dolphin.service >/dev/null 2>&1 || true
-    rm -f "$SYSTEMD_USER_DIR/default.target.wants/kquicklook-dolphin.service"
-    systemctl --user enable kquicklook-dolphin.service || true
-    systemctl --user restart kquicklook-dolphin.service || true
+    systemctl --user disable lynkeus-dolphin.service >/dev/null 2>&1 || true
+    rm -f "$SYSTEMD_USER_DIR/default.target.wants/lynkeus-dolphin.service"
+    systemctl --user enable lynkeus-dolphin.service || true
+    systemctl --user restart lynkeus-dolphin.service || true
 fi
 
 echo "[6/6] Installation complete!"
 echo ""
 echo " Close and reopen any running Dolphin windows."
-echo " Select a file in Dolphin and press Space to open KQuickLook."
+echo " Select a file in Dolphin and press Space to open Lynkeus."

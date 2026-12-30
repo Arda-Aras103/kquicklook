@@ -1,23 +1,23 @@
-# KQuickLook
+# Lynkeus
 
-[![CI](https://github.com/Arda-Aras103/kquicklook/actions/workflows/ci.yml/badge.svg)](https://github.com/Arda-Aras103/kquicklook/actions/workflows/ci.yml)
+[![CI](https://github.com/Arda-Aras103/lynkeus/actions/workflows/ci.yml/badge.svg)](https://github.com/Arda-Aras103/lynkeus/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**KQuickLook** is a low-memory, single-instance file preview utility written in Rust (`egui`/`eframe`) that brings macOS QuickLook (`Space` to preview) to KDE Plasma and Dolphin on Wayland and X11.
+**Lynkeus** is a low-memory, single-instance file preview utility written in Rust (`egui`/`eframe`) that brings macOS QuickLook (`Space` to preview) to KDE Plasma and Dolphin on Wayland and X11.
 
 ## Architecture & Data Flow
 
 ```mermaid
 flowchart LR
-    D["Dolphin (Space -> Copy Location)"] -->|"Klipper D-Bus Signal"| B["kquicklook --daemon (systemd background.slice)"]
+    D["Dolphin (Space -> Copy Location)"] -->|"Klipper D-Bus Signal"| B["lynkeus --daemon (systemd background.slice)"]
     B -->|"1. Verify origin via org.kde.dolphin.MainWindow.isItemVisibleInAnyView"| D
     B -->|"2. Restore previous clipboard (wl-copy / Klipper)"| C["User Clipboard"]
-    B -->|"3. Spawn or forward path"| S["Unix Socket ($XDG_RUNTIME_DIR/kquicklook.sock)"]
-    S --> W["kquicklook GUI Process (egui + OpenGL, exits on close)"]
+    B -->|"3. Spawn or forward path"| S["Unix Socket ($XDG_RUNTIME_DIR/lynkeus.sock)"]
+    S --> W["lynkeus GUI Process (egui + OpenGL, exits on close)"]
 ```
 
-- **Preview window** (`kquicklook <file>`): Runs only while open and exits completely when closed with `Space`/`Esc`. Invoking `kquicklook` on another file while open updates the existing window via `$XDG_RUNTIME_DIR/kquicklook.sock`.
-- **Dolphin Spacebar bridge** (`kquicklook --daemon`): Listens to Klipper D-Bus signals via `busctl --json=short monitor` without initializing a GUI or OpenGL context (~2–3 MB RAM in `background.slice`, 0% idle CPU). When `Space` triggers "Copy Location" in Dolphin, it verifies the path came from an active Dolphin view (`isItemVisibleInAnyView`), opens the preview, and restores the previous clipboard contents.
+- **Preview window** (`lynkeus <file>`): Runs only while open and exits completely when closed with `Space`/`Esc`. Invoking `lynkeus` on another file while open updates the existing window via `$XDG_RUNTIME_DIR/lynkeus.sock`.
+- **Dolphin Spacebar bridge** (`lynkeus --daemon`): Listens to Klipper D-Bus signals via `busctl --json=short monitor` without initializing a GUI or OpenGL context (~2–3 MB RAM in `background.slice`, 0% idle CPU). When `Space` triggers "Copy Location" in Dolphin, it verifies the path came from an active Dolphin view (`isItemVisibleInAnyView`), opens the preview, and restores the previous clipboard contents.
 
 ## Supported Formats
 
@@ -53,11 +53,11 @@ Build and install with a single command:
 ```
 
 What `install.sh` configures:
-1. Builds the release binary (`lto = true`, `strip = true`) and installs it to `~/.local/bin/kquicklook`.
+1. Builds the release binary (`lto = true`, `strip = true`) and installs it to `~/.local/bin/lynkeus`.
 2. Registers the "Quick Preview" Dolphin context menu service and `.desktop` entry.
 3. Binds `Space` in Dolphin to `copy_location` (backs up `~/.local/share/kxmlgui5/dolphin/dolphinui.rc` and `~/.local/share/kxmlgui6/dolphin/dolphinui.rc` and uses `version="1"` so Dolphin's menus/toolbars are never overwritten).
 4. Adds a KWin Wayland window rule (`kwinrulesrc`) for focus and keep-above behavior.
-5. Enables and starts `kquicklook-dolphin.service` under `background.slice` (`MemoryHigh=32M`).
+5. Enables and starts `lynkeus-dolphin.service` under `background.slice` (`MemoryHigh=32M`).
 
 Close and reopen any running Dolphin windows after installation.
 
@@ -69,5 +69,5 @@ Close and reopen any running Dolphin windows after installation.
 
 ## Known Limitations
 
-- The Spacebar bridge requires KDE Klipper; if Klipper clipboard history is disabled, use the Dolphin right-click menu ("Quick Preview") or bind a custom shortcut to `kquicklook %f`.
+- The Spacebar bridge requires KDE Klipper; if Klipper clipboard history is disabled, use the Dolphin right-click menu ("Quick Preview") or bind a custom shortcut to `lynkeus %f`.
 - "Copy Location" briefly passes through Klipper history; the previous active clipboard entry is restored automatically, though the file path remains in Klipper's history list.

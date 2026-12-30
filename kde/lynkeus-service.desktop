@@ -5,6 +5,6 @@ Actions=QuickLookPreview;
 X-KDE-Priority=TopLevel
 
 [Desktop Action QuickLookPreview]
-Name=Quick Preview (KQuickLook)
+Name=Quick Preview (Lynkeus)
 Icon=document-preview
-Exec=kquicklook %f
+Exec=lynkeus %f

@@ -11,7 +11,7 @@ target/
 .vscode/
 
 # Backup files
-*.kquicklook-backup
+*.lynkeus-backup
 
 # Secrets & artifacts
 .env

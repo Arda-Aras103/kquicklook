@@ -1359,20 +1359,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "kquicklook"
-version = "0.2.0"
-dependencies = [
- "eframe",
- "flate2",
- "image",
- "resvg",
- "serde_json",
- "syntect",
- "tar",
- "zip",
-]
-
-[[package]]
 name = "kurbo"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1449,6 +1435,20 @@ name = "log"
 version = "0.4.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
+
+[[package]]
+name = "lynkeus"
+version = "0.2.0"
+dependencies = [
+ "eframe",
+ "flate2",
+ "image",
+ "resvg",
+ "serde_json",
+ "syntect",
+ "tar",
+ "zip",
+]
 
 [[package]]
 name = "malloc_buf"

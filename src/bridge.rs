@@ -215,10 +215,10 @@ fn spawn_monitor() -> Option<std::process::Child> {
 ///  2. Spawns the preview window in a separate process,
 ///  3. Restores the previous clipboard contents (keeping the user's clipboard intact).
 pub fn run_dolphin_space_bridge() {
-    let exe_path = env::current_exe().unwrap_or_else(|_| PathBuf::from("kquicklook"));
+    let exe_path = env::current_exe().unwrap_or_else(|_| PathBuf::from("lynkeus"));
 
     let Some(mut child) = spawn_monitor() else {
-        eprintln!("KQuickLook: Failed to start dbus-monitor/busctl.");
+        eprintln!("Lynkeus: Failed to start dbus-monitor/busctl.");
         std::process::exit(1);
     };
     let Some(stdout) = child.stdout.take() else {

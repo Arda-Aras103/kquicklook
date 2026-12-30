@@ -337,7 +337,7 @@ mod tests {
                 is_markdown,
                 ..
             } => {
-                assert!(raw_text.contains("kquicklook"));
+                assert!(raw_text.contains("lynkeus"));
                 assert!(!truncated);
                 assert!(!is_markdown);
             }

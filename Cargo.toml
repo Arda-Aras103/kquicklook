@@ -1,10 +1,10 @@
 [package]
-name = "kquicklook"
+name = "lynkeus"
 version = "0.2.0"
 edition = "2021"
 description = "Ultra-lightweight macOS QuickLook clone for KDE Plasma written in Rust"
 authors = ["Arda Aras"]
-repository = "https://github.com/Arda-Aras103/kquicklook"
+repository = "https://github.com/Arda-Aras103/lynkeus"
 license = "MIT"
 
 [dependencies]

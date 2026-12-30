@@ -18,7 +18,7 @@ use std::thread;
 fn socket_path() -> PathBuf {
     if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
         if !runtime_dir.is_empty() {
-            return PathBuf::from(runtime_dir).join("kquicklook.sock");
+            return PathBuf::from(runtime_dir).join("lynkeus.sock");
         }
     }
     let raw_user = env::var("USER").unwrap_or_else(|_| "user".to_string());
@@ -33,7 +33,7 @@ fn socket_path() -> PathBuf {
         })
         .collect();
     let user = if user.is_empty() { "user" } else { &user };
-    let dir = PathBuf::from(format!("/tmp/kquicklook-{user}"));
+    let dir = PathBuf::from(format!("/tmp/lynkeus-{user}"));
     if !dir.exists() {
         use std::os::unix::fs::DirBuilderExt;
         let _ = std::fs::DirBuilder::new()
@@ -44,7 +44,7 @@ fn socket_path() -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
     }
-    dir.join("kquicklook.sock")
+    dir.join("lynkeus.sock")
 }
 
 fn lock_path_for(sock_path: &Path) -> PathBuf {
@@ -218,11 +218,11 @@ fn main() -> eframe::Result<()> {
 
     let requested_path = match parse_cli_args(&args) {
         CliAction::Help => {
-            println!("KQuickLook - Lightweight Quick Preview Utility for KDE Plasma");
+            println!("Lynkeus - Lightweight Quick Preview Utility for KDE Plasma");
             println!("Usage:");
-            println!("  kquicklook [--] <file_path>    Preview file (updates if open; closes if same file)");
-            println!("  kquicklook                     Close open preview window");
-            println!("  kquicklook --daemon            Dolphin Spacebar bridge (no GUI loaded)");
+            println!("  lynkeus [--] <file_path>    Preview file (updates if open; closes if same file)");
+            println!("  lynkeus                     Close open preview window");
+            println!("  lynkeus --daemon            Dolphin Spacebar bridge (no GUI loaded)");
             return Ok(());
         }
         CliAction::Daemon => {
@@ -237,7 +237,7 @@ fn main() -> eframe::Result<()> {
     let mut instance = match acquire_or_forward(&sock, requested_path.as_deref()) {
         InstanceAcquisition::Forwarded => return Ok(()),
         InstanceAcquisition::NoTarget => {
-            eprintln!("KQuickLook: No file specified to preview. Usage: kquicklook <file>");
+            eprintln!("Lynkeus: No file specified to preview. Usage: lynkeus <file>");
             return Ok(());
         }
         InstanceAcquisition::Acquired(guard) => guard,
@@ -250,7 +250,7 @@ fn main() -> eframe::Result<()> {
     // Discover system fonts before opening the window (no fonts embedded in the binary)
     let Some(font_defs) = fonts::system_font_definitions() else {
         eprintln!(
-            "KQuickLook: No usable TTF/OTF font found on the system (fontconfig / fc-match)."
+            "Lynkeus: No usable TTF/OTF font found on the system (fontconfig / fc-match)."
         );
         drop(instance);
         std::process::exit(1);
@@ -260,8 +260,8 @@ fn main() -> eframe::Result<()> {
     let (tx, rx) = mpsc::channel::<IpcCommand>();
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title("KQuickLook")
-        .with_app_id("kquicklook")
+        .with_title("Lynkeus")
+        .with_app_id("lynkeus")
         .with_inner_size([860.0, 620.0])
         .with_min_inner_size([420.0, 300.0])
         .with_decorations(false) // Frameless modern window in macOS QuickLook style
@@ -276,7 +276,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "KQuickLook",
+        "Lynkeus",
         native_options,
         Box::new(move |cc| {
             cc.egui_ctx.set_fonts(font_defs);
@@ -369,7 +369,7 @@ mod tests {
             .as_nanos();
         let dir = env::temp_dir().join(format!("kql_sock_race_{}_{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("kquicklook.sock");
+        let sock = dir.join("lynkeus.sock");
 
         const CONTENDERS: usize = 6;
         let barrier = Arc::new(Barrier::new(CONTENDERS));
@@ -430,7 +430,7 @@ mod tests {
             .as_nanos();
         let dir = env::temp_dir().join(format!("kql_sock_stale_{}_{nanos}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let sock = dir.join("kquicklook.sock");
+        let sock = dir.join("lynkeus.sock");
 
         // Create a stale file where the socket lives
         std::fs::write(&sock, b"stale").unwrap();

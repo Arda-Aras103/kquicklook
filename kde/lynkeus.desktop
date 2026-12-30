@@ -1,13 +1,13 @@
 [Desktop Entry]
 Type=Application
-Name=KQuickLook
+Name=Lynkeus
 GenericName=Quick File Previewer
 Comment=Lightweight macOS QuickLook-style file previewer for KDE Plasma and Dolphin
-Exec=kquicklook %f
+Exec=lynkeus %f
 Icon=document-preview
 Terminal=false
 NoDisplay=true
 Categories=Utility;KDE;Qt;
 MimeType=all/all;inode/directory;
 StartupNotify=false
-StartupWMClass=kquicklook
+StartupWMClass=lynkeus
