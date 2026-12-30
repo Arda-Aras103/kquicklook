@@ -67,6 +67,13 @@ Close and reopen any running Dolphin windows after installation.
 ./install.sh --uninstall
 ```
 
+## Troubleshooting & Architectural Trade-offs
+
+- **Klipper D-Bus Bridge vs. Native Dolphin Plugin:** Building a C++/Qt KIO plugin would require rebuilding against every KDE Frameworks ABI bump. Watching Klipper D-Bus signals via a ~2–3 MiB `background.slice` daemon and validating the item against `org.kde.dolphin.MainWindow.isItemVisibleInAnyView` keeps Lynkeus pure Rust and immune to Qt/KF6 ABI breaks, at the minor cost of requiring Klipper to be enabled.
+- **Ephemeral GUI Process + Unix Socket IPC:** Keeping an OpenGL/`egui` window alive in the background wastes GPU memory while idle. Instead, the GUI exits completely on `Space`/`Esc` and reuses an already-open window over `$XDG_RUNTIME_DIR/lynkeus.sock` only when switching files rapidly.
+- **Strict Preview Memory Caps:** Large source files (128 KB cap) and CSV/TSV files (256 KB / 250 rows cap) are truncated before syntax highlighting or table layout, and decoded image CPU buffers are dropped immediately after GPU texture upload so previewing a 50 MB log or RAW-sized image never stalls Dolphin.
+- **Spacebar Doesn't Trigger Preview:** Verify `systemctl --user status lynkeus-dolphin.service` is active and Klipper clipboard history is enabled; fallback is Dolphin right-click → *Quick Preview* or binding a custom shortcut to `lynkeus %f`.
+
 ## Known Limitations
 
 - The Spacebar bridge requires KDE Klipper; if Klipper clipboard history is disabled, use the Dolphin right-click menu ("Quick Preview") or bind a custom shortcut to `lynkeus %f`.
