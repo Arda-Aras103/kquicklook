@@ -10,11 +10,33 @@ use app::{IpcCommand, QuickLookApp};
 use eframe::egui;
 use std::env;
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::thread;
+use std::time::Duration;
+
+const IPC_READ_TIMEOUT: Duration = Duration::from_millis(500);
+const IPC_MAX_BYTES: u64 = 8192;
+
+fn read_ipc_commands(stream: UnixStream) -> Vec<IpcCommand> {
+    let _ = stream.set_read_timeout(Some(IPC_READ_TIMEOUT));
+    read_ipc_commands_from(stream.take(IPC_MAX_BYTES))
+}
+
+fn read_ipc_commands_from<R: Read>(reader: R) -> Vec<IpcCommand> {
+    let mut commands = Vec::new();
+    for line in BufReader::new(reader).lines().map_while(Result::ok) {
+        if line == "TOGGLE" {
+            commands.push(IpcCommand::Toggle);
+        } else if let Some(rest) = line.strip_prefix("OPEN:") {
+            let trimmed = rest.trim_end_matches(&['\r', '\n'][..]);
+            commands.push(IpcCommand::Open(PathBuf::from(trimmed)));
+        }
+    }
+    commands
+}
 
 fn socket_path() -> PathBuf {
     if let Ok(runtime_dir) = env::var("XDG_RUNTIME_DIR") {
@@ -286,16 +308,9 @@ fn main() -> eframe::Result<()> {
                 let ctx = cc.egui_ctx.clone();
                 thread::spawn(move || {
                     for stream in listener.incoming().flatten() {
-                        let reader = BufReader::new(stream);
-                        for line in reader.lines().map_while(Result::ok) {
-                            if line == "TOGGLE" {
-                                let _ = tx.send(IpcCommand::Toggle);
-                                ctx.request_repaint();
-                            } else if let Some(rest) = line.strip_prefix("OPEN:") {
-                                let trimmed = rest.trim_end_matches(&['\r', '\n'][..]);
-                                let _ = tx.send(IpcCommand::Open(PathBuf::from(trimmed)));
-                                ctx.request_repaint();
-                            }
+                        for cmd in read_ipc_commands(stream) {
+                            let _ = tx.send(cmd);
+                            ctx.request_repaint();
                         }
                     }
                 });
@@ -446,5 +461,53 @@ mod tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_read_ipc_commands_parses_and_caps_size() {
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        writer
+            .write_all(b"TOGGLE\nOPEN:/tmp/example.png\n")
+            .unwrap();
+        writer.shutdown(std::net::Shutdown::Write).unwrap();
+
+        let cmds = read_ipc_commands(reader);
+        assert_eq!(cmds.len(), 2);
+        assert!(matches!(cmds[0], IpcCommand::Toggle));
+        assert!(matches!(&cmds[1], IpcCommand::Open(p) if p == Path::new("/tmp/example.png")));
+
+        // Oversized payload must be capped at IPC_MAX_BYTES without reading trailing commands
+        let (mut writer, reader) = UnixStream::pair().unwrap();
+        let mut oversized = format!("OPEN:{}\nTOGGLE\n", "a".repeat(20_000));
+        let handle = thread::spawn(move || {
+            let _ = writer.write_all(oversized.as_bytes());
+            let _ = writer.shutdown(std::net::Shutdown::Write);
+            oversized.clear();
+        });
+        let cmds = read_ipc_commands(reader);
+        let _ = handle.join();
+        assert_eq!(cmds.len(), 1);
+        match &cmds[0] {
+            IpcCommand::Open(p) => {
+                assert_eq!(p.as_os_str().len(), (IPC_MAX_BYTES as usize) - "OPEN:".len());
+            }
+            _ => panic!("expected capped Open command"),
+        }
+    }
+
+    #[test]
+    fn test_read_ipc_commands_enforces_read_timeout() {
+        use std::time::Instant;
+
+        let (_stalled_writer, reader) = UnixStream::pair().unwrap();
+        let start = Instant::now();
+        let cmds = read_ipc_commands(reader);
+        let elapsed = start.elapsed();
+
+        assert!(cmds.is_empty());
+        assert!(
+            elapsed >= Duration::from_millis(400) && elapsed < Duration::from_secs(3),
+            "expected ~500ms read timeout, got {elapsed:?}"
+        );
     }
 }

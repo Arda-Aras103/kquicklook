@@ -4,7 +4,7 @@ use image::metadata::Orientation;
 use image::{AnimationDecoder, DynamicImage, ImageDecoder, ImageReader, ImageResult};
 use resvg::{tiny_skia, usvg};
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Read};
 use std::path::Path;
 
 const MAX_PREVIEW_DIM: u32 = 1920;
@@ -13,6 +13,19 @@ const MAX_ANIM_DIM: u32 = 800;
 /// Maximum total decoded pixel bytes for an animation (RAM cap).
 const MAX_ANIM_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ANIM_FRAMES: usize = 500;
+/// Maximum SVG file size read into memory for preview rendering.
+const MAX_SVG_BYTES: u64 = 8 * 1024 * 1024;
+/// Explicit decompression bounds to guard against image bombs.
+const MAX_IMAGE_DIM: u32 = 16_384;
+const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+
+fn decoder_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIM);
+    limits.max_image_height = Some(MAX_IMAGE_DIM);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    limits
+}
 
 /// Fits dimensions within `max` while preserving aspect ratio.
 fn fit_dims(w: u32, h: u32, max: u32) -> (u32, u32) {
@@ -25,9 +38,9 @@ fn fit_dims(w: u32, h: u32, max: u32) -> (u32, u32) {
 
 /// Decodes an image and applies EXIF orientation (so phone photos aren't sideways).
 fn decode_oriented(path: &Path) -> ImageResult<DynamicImage> {
-    let mut decoder = ImageReader::open(path)?
-        .with_guessed_format()?
-        .into_decoder()?;
+    let mut reader = ImageReader::open(path)?.with_guessed_format()?;
+    reader.limits(decoder_limits());
+    let mut decoder = reader.into_decoder()?;
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
     let mut img = DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
@@ -62,12 +75,18 @@ pub fn load_raster_image(path: &Path) -> PreviewContent {
 
 /// Decodes animated GIFs frame by frame; falls back to static image loading for single-frame GIFs.
 pub fn load_gif(path: &Path) -> PreviewContent {
-    let Some(decoder) = File::open(path)
+    let Some(mut decoder) = File::open(path)
         .ok()
         .and_then(|f| image::codecs::gif::GifDecoder::new(BufReader::new(f)).ok())
     else {
         return load_raster_image(path);
     };
+    if decoder.set_limits(decoder_limits()).is_err() {
+        return PreviewContent::Unsupported {
+            reason: "GIF exceeds image decompression limits.".to_string(),
+            hex_preview: String::new(),
+        };
+    }
 
     let mut frames = Vec::new();
     let mut total_bytes = 0usize;
@@ -124,12 +143,44 @@ fn demultiply_rgba(rgba: &mut [u8]) {
 }
 
 pub fn load_svg_image(path: &Path) -> PreviewContent {
-    let Ok(svg_bytes) = std::fs::read(path) else {
+    let Ok(meta) = std::fs::metadata(path) else {
         return PreviewContent::Unsupported {
             reason: "Failed to read SVG file.".to_string(),
             hex_preview: String::new(),
         };
     };
+    if meta.len() > MAX_SVG_BYTES {
+        return PreviewContent::Unsupported {
+            reason: format!(
+                "SVG file too large to preview (limit: {} MB).",
+                MAX_SVG_BYTES / (1024 * 1024)
+            ),
+            hex_preview: String::new(),
+        };
+    }
+
+    let Ok(file) = File::open(path) else {
+        return PreviewContent::Unsupported {
+            reason: "Failed to read SVG file.".to_string(),
+            hex_preview: String::new(),
+        };
+    };
+    let mut svg_bytes = Vec::new();
+    if file.take(MAX_SVG_BYTES + 1).read_to_end(&mut svg_bytes).is_err() {
+        return PreviewContent::Unsupported {
+            reason: "Failed to read SVG file.".to_string(),
+            hex_preview: String::new(),
+        };
+    }
+    if svg_bytes.len() as u64 > MAX_SVG_BYTES {
+        return PreviewContent::Unsupported {
+            reason: format!(
+                "SVG file too large to preview (limit: {} MB).",
+                MAX_SVG_BYTES / (1024 * 1024)
+            ),
+            hex_preview: String::new(),
+        };
+    }
 
     let opt = usvg::Options::default();
     let Ok(tree) = usvg::Tree::from_data(&svg_bytes, &opt) else {
@@ -257,5 +308,35 @@ mod tests {
             _ => panic!("Failed to load large SVG"),
         }
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_svg_size_limit_rejected() {
+        let path = std::env::temp_dir().join(format!(
+            "lynkeus_oversized_svg_{}.svg",
+            std::process::id()
+        ));
+        let file = File::create(&path).unwrap();
+        file.set_len(MAX_SVG_BYTES + 1).unwrap();
+        drop(file);
+
+        match load_svg_image(&path) {
+            PreviewContent::Unsupported { reason, .. } => {
+                assert!(
+                    reason.contains("too large"),
+                    "expected size-limit reason, got: {reason}"
+                );
+            }
+            _ => panic!("expected oversized SVG to be rejected"),
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn test_decoder_limits_configured() {
+        let limits = decoder_limits();
+        assert_eq!(limits.max_image_width, Some(MAX_IMAGE_DIM));
+        assert_eq!(limits.max_image_height, Some(MAX_IMAGE_DIM));
+        assert_eq!(limits.max_alloc, Some(MAX_IMAGE_ALLOC_BYTES));
     }
 }

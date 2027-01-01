@@ -2,7 +2,7 @@ use crate::preview::{format_bytes, PreviewContent};
 use flate2::read::GzDecoder;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const MAX_LIST_ENTRIES: usize = 500;
@@ -257,10 +257,26 @@ fn parse_system_tar_reader<R: BufRead>(mut reader: R, max_scan: usize) -> TarEnt
     (entries, total_count, total_size, truncated)
 }
 
+/// Returns a path safe to pass as an argument to `tar -f`, preventing
+/// leading `-` option/stdin injection and `host:file` remote-archive parsing.
+fn safe_tar_path(path: &Path) -> PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    if path.is_relative() {
+        let s = path.to_string_lossy();
+        if (s.starts_with('-') || s.contains(':')) && !s.starts_with("./") {
+            return Path::new(".").join(path);
+        }
+    }
+    path.to_path_buf()
+}
+
 fn load_system_tar_archive(path: &Path) -> PreviewContent {
+    let safe_path = safe_tar_path(path);
     let Ok(mut child) = Command::new("tar")
-        .arg("-tvf")
-        .arg(path)
+        .args(["--force-local", "-tvf"])
+        .arg(&safe_path)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -308,7 +324,7 @@ fn load_system_tar_archive(path: &Path) -> PreviewContent {
 
 /// Inspects a Fedora / Red Hat `.rpm` package via `rpm -qip` and `rpm -qlvp`.
 pub fn load_rpm_package(path: &Path) -> PreviewContent {
-    let Ok(info_out) = Command::new("rpm").arg("-qip").arg(path).output() else {
+    let Ok(info_out) = Command::new("rpm").args(["-qip", "--"]).arg(path).output() else {
         return PreviewContent::Unsupported {
             reason: "'rpm' utility not found to inspect RPM package.".to_string(),
             hex_preview: String::new(),
@@ -344,7 +360,7 @@ pub fn load_rpm_package(path: &Path) -> PreviewContent {
 
     let mut file_count = 0usize;
     if let Ok(list_out) = Command::new("rpm")
-        .args(["-q", "--qf", "[%{FILENAMES}\t%{FILESIZES}\n]", "-p"])
+        .args(["-q", "--qf", "[%{FILENAMES}\t%{FILESIZES}\n]", "-p", "--"])
         .arg(path)
         .output()
     {
@@ -525,5 +541,62 @@ mod tests {
             PreviewContent::Unsupported { .. }
         ));
         let _ = std::fs::remove_file(&bad_zip);
+    }
+
+    #[test]
+    fn test_safe_tar_path_guards_dash_and_colon() {
+        assert_eq!(
+            safe_tar_path(Path::new("-evil.tar.xz")),
+            PathBuf::from("./-evil.tar.xz")
+        );
+        assert_eq!(safe_tar_path(Path::new("-")), PathBuf::from("./-"));
+        assert_eq!(
+            safe_tar_path(Path::new("user@host:archive.tar.xz")),
+            PathBuf::from("./user@host:archive.tar.xz")
+        );
+        assert_eq!(
+            safe_tar_path(Path::new("./-already-safe.tar.xz")),
+            PathBuf::from("./-already-safe.tar.xz")
+        );
+        assert_eq!(
+            safe_tar_path(Path::new("./host:already-safe.tar.xz")),
+            PathBuf::from("./host:already-safe.tar.xz")
+        );
+        assert_eq!(
+            safe_tar_path(Path::new("normal_archive.tar.xz")),
+            PathBuf::from("normal_archive.tar.xz")
+        );
+    }
+
+    #[test]
+    fn test_load_system_tar_archive_handles_colon_and_dash_filename() {
+        let tar_path = unique_temp_path("-host:special.tar.gz");
+        {
+            let file = File::create(&tar_path).unwrap();
+            let enc = GzEncoder::new(file, Compression::fast());
+            let mut builder = tar::Builder::new(enc);
+            let body = b"safe content";
+            let mut header = tar::Header::new_gnu();
+            header.set_size(body.len() as u64);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, "dir/inside.txt", body.as_slice())
+                .unwrap();
+            builder.finish().unwrap();
+        }
+
+        match load_system_tar_archive(&tar_path) {
+            PreviewContent::DirectoryOrArchive { summary, entries } => {
+                assert!(summary.contains("1 items"), "unexpected summary: {summary}");
+                assert_eq!(entries.len(), 1);
+                assert_eq!(entries[0].0, "dir/inside.txt");
+            }
+            PreviewContent::Unsupported { reason, .. } => {
+                panic!("expected DirectoryOrArchive, got Unsupported: {reason}");
+            }
+            _ => panic!("expected DirectoryOrArchive"),
+        }
+
+        let _ = std::fs::remove_file(&tar_path);
     }
 }

@@ -22,7 +22,7 @@ pub fn load_pdf_preview(path: &Path, page: usize) -> PreviewContent {
 
     // 2. Fall back to text extraction via pdftotext + pdfinfo when pdftoppm is unavailable
     let mut info_lines = Vec::new();
-    if let Ok(out) = Command::new("pdfinfo").arg(path).output() {
+    if let Ok(out) = Command::new("pdfinfo").arg("--").arg(path).output() {
         if out.status.success() {
             info_lines.push("─── PDF Document Info ───".to_string());
             for line in String::from_utf8_lossy(&out.stdout).lines() {
@@ -33,7 +33,13 @@ pub fn load_pdf_preview(path: &Path, page: usize) -> PreviewContent {
     }
 
     if let Ok(out) = Command::new("pdftotext")
-        .args(["-f", &safe_page.to_string(), "-l", &safe_page.to_string()])
+        .args([
+            "-f",
+            &safe_page.to_string(),
+            "-l",
+            &safe_page.to_string(),
+            "--",
+        ])
         .arg(path)
         .arg("-")
         .output()
@@ -62,7 +68,7 @@ pub fn load_pdf_preview(path: &Path, page: usize) -> PreviewContent {
 }
 
 fn query_pdf_page_count(path: &Path) -> Option<usize> {
-    let out = Command::new("pdfinfo").arg(path).output().ok()?;
+    let out = Command::new("pdfinfo").arg("--").arg(path).output().ok()?;
     if !out.status.success() {
         return None;
     }
@@ -88,6 +94,7 @@ fn render_page_via_pdftoppm(path: &Path, page: usize) -> Option<(Vec<u8>, usize,
             "-l",
             &page_str,
             "-singlefile",
+            "--",
         ])
         .arg(path)
         .output()

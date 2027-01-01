@@ -56,9 +56,61 @@ pub struct VideoPlayer {
     pub muted: bool,
     pub finished: bool,
     frame_rx: Option<Receiver<(Vec<u8>, f64)>>,
-    stop_flag: Arc<AtomicBool>,
-    children: Arc<Mutex<Vec<Child>>>,
+    active_stream: Arc<StreamState>,
     spawn_lock: Arc<Mutex<()>>,
+}
+
+/// Per-stream lifecycle and child process ownership so an exiting stream thread
+/// can only ever terminate its own children and never race with a newer stream.
+struct StreamState {
+    stop_flag: AtomicBool,
+    children: Mutex<Vec<Child>>,
+}
+
+impl StreamState {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            stop_flag: AtomicBool::new(false),
+            children: Mutex::new(Vec::new()),
+        })
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop_flag.load(Ordering::SeqCst)
+    }
+
+    fn push_or_kill(&self, mut new_children: Vec<Child>) -> bool {
+        if let Ok(mut list) = self.children.lock() {
+            if !self.is_stopped() {
+                list.append(&mut new_children);
+                return true;
+            }
+        }
+        kill_children(new_children);
+        false
+    }
+
+    fn stop_and_drain(&self) -> Vec<Child> {
+        self.stop_flag.store(true, Ordering::SeqCst);
+        self.children
+            .lock()
+            .map(|mut list| list.drain(..).collect())
+            .unwrap_or_default()
+    }
+
+    fn stop_and_kill(&self) {
+        let list = self.stop_and_drain();
+        if !list.is_empty() {
+            kill_children(list);
+        }
+    }
+}
+
+/// Prefixes a local path with `file:` so ffmpeg/ffplay/ffprobe never interpret
+/// filenames containing `:` as network protocols.
+fn ffmpeg_input_arg(path: &Path) -> String {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    format!("file:{}", resolved.display())
 }
 
 fn kill_children(children: Vec<Child>) {
@@ -66,31 +118,6 @@ fn kill_children(children: Vec<Child>) {
         let _ = child.kill();
         let _ = child.wait();
     }
-}
-
-fn drain_and_kill(children_arc: &Mutex<Vec<Child>>) {
-    let list: Vec<Child> = children_arc
-        .lock()
-        .map(|mut list| list.drain(..).collect())
-        .unwrap_or_default();
-    if !list.is_empty() {
-        kill_children(list);
-    }
-}
-
-fn push_or_kill(
-    children_arc: &Mutex<Vec<Child>>,
-    stop_flag: &AtomicBool,
-    mut new_children: Vec<Child>,
-) -> bool {
-    if let Ok(mut list) = children_arc.lock() {
-        if !stop_flag.load(Ordering::SeqCst) {
-            list.append(&mut new_children);
-            return true;
-        }
-    }
-    kill_children(new_children);
-    false
 }
 
 impl VideoPlayer {
@@ -116,8 +143,7 @@ impl VideoPlayer {
             muted: false,
             finished: false,
             frame_rx: None,
-            stop_flag: Arc::new(AtomicBool::new(false)),
-            children: Arc::new(Mutex::new(Vec::new())),
+            active_stream: StreamState::new(),
             spawn_lock: Arc::new(Mutex::new(())),
         };
         player.start_stream(0.0);
@@ -173,29 +199,20 @@ impl VideoPlayer {
         }
     }
 
-    fn drain_children(&self) -> Vec<Child> {
-        self.children
-            .lock()
-            .map(|mut list| list.drain(..).collect())
-            .unwrap_or_default()
-    }
-
     pub fn stop_stream(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
         self.frame_rx = None;
-        let old_children = self.drain_children();
+        let old_stream = std::mem::replace(&mut self.active_stream, StreamState::new());
+        let old_children = old_stream.stop_and_drain();
         if !old_children.is_empty() {
             thread::spawn(move || kill_children(old_children));
         }
     }
 
     fn start_stream(&mut self, start_sec: f64) {
-        self.stop_flag.store(true, Ordering::SeqCst);
         self.frame_rx = None;
-        let old_children = self.drain_children();
-
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        self.stop_flag = stop_flag.clone();
+        let stream = StreamState::new();
+        let old_stream = std::mem::replace(&mut self.active_stream, Arc::clone(&stream));
+        let old_children = old_stream.stop_and_drain();
 
         let (tx, rx) = mpsc::sync_channel::<(Vec<u8>, f64)>(2);
         self.frame_rx = Some(rx);
@@ -207,24 +224,24 @@ impl VideoPlayer {
         let dur = self.duration;
         let w = self.width;
         let h = self.height;
-        let children_arc = Arc::clone(&self.children);
         let spawn_lock = Arc::clone(&self.spawn_lock);
 
         thread::spawn(move || {
             let seek_str = format!("{start_sec:.2}");
+            let input_arg = ffmpeg_input_arg(&path);
 
             // Reap previous stream processes and spawn new ones off the UI thread.
             let vid_stdout = {
                 let _guard = spawn_lock.lock();
                 kill_children(old_children);
-                if stop_flag.load(Ordering::SeqCst) {
+                if stream.is_stopped() {
                     return;
                 }
 
                 if !is_video {
                     if !muted {
                         if let Some(aud) = spawn_audio_process(&path, &seek_str) {
-                            if !push_or_kill(&children_arc, &stop_flag, aud) {
+                            if !stream.push_or_kill(aud) {
                                 return;
                             }
                         }
@@ -244,7 +261,7 @@ impl VideoPlayer {
                             "-re",
                             "-i",
                         ])
-                        .arg(&path)
+                        .arg(&input_arg)
                         .args([
                             "-an",
                             "-vf",
@@ -270,13 +287,13 @@ impl VideoPlayer {
                         return;
                     };
 
-                    if !push_or_kill(&children_arc, &stop_flag, vec![vid_proc]) {
+                    if !stream.push_or_kill(vec![vid_proc]) {
                         return;
                     }
 
                     if !muted {
                         if let Some(aud) = spawn_audio_process(&path, &seek_str) {
-                            if !push_or_kill(&children_arc, &stop_flag, aud) {
+                            if !stream.push_or_kill(aud) {
                                 return;
                             }
                         }
@@ -289,7 +306,7 @@ impl VideoPlayer {
             if !is_video {
                 let start_instant = std::time::Instant::now();
                 loop {
-                    if stop_flag.load(Ordering::Relaxed) {
+                    if stream.is_stopped() {
                         break;
                     }
                     thread::sleep(std::time::Duration::from_millis(120));
@@ -304,18 +321,18 @@ impl VideoPlayer {
                     }
                     ctx.request_repaint();
                 }
-                drain_and_kill(&children_arc);
+                stream.stop_and_kill();
                 return;
             }
 
             let Some(mut stdout) = vid_stdout else {
-                drain_and_kill(&children_arc);
+                stream.stop_and_kill();
                 return;
             };
             let frame_bytes = w * h * 4;
             let mut frame_idx = 0u64;
             loop {
-                if stop_flag.load(Ordering::Relaxed) {
+                if stream.is_stopped() {
                     break;
                 }
                 let mut buf = vec![0u8; frame_bytes];
@@ -331,20 +348,20 @@ impl VideoPlayer {
                 }
                 ctx.request_repaint();
             }
-            drain_and_kill(&children_arc);
+            stream.stop_and_kill();
         });
     }
 }
 
 impl Drop for VideoPlayer {
     fn drop(&mut self) {
-        self.stop_flag.store(true, Ordering::SeqCst);
         self.frame_rx = None;
-        kill_children(self.drain_children());
+        self.active_stream.stop_and_kill();
     }
 }
 
 fn spawn_audio_process(path: &Path, seek_str: &str) -> Option<Vec<Child>> {
+    let input_arg = ffmpeg_input_arg(path);
     // 1. Try ffplay -nodisp first
     if let Ok(child) = Command::new("ffplay")
         .args([
@@ -357,7 +374,7 @@ fn spawn_audio_process(path: &Path, seek_str: &str) -> Option<Vec<Child>> {
             seek_str,
             "-i",
         ])
-        .arg(path)
+        .arg(&input_arg)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -369,7 +386,7 @@ fn spawn_audio_process(path: &Path, seek_str: &str) -> Option<Vec<Child>> {
     // 2. Fallback: ffmpeg PCM piped to pw-play (PipeWire) or paplay (PulseAudio)
     let mut ff = Command::new("ffmpeg")
         .args(["-loglevel", "quiet", "-ss", seek_str, "-i"])
-        .arg(path)
+        .arg(&input_arg)
         .args(["-vn", "-f", "s16le", "-ar", "48000", "-ac", "2", "-"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -420,9 +437,10 @@ pub fn format_duration(secs: f64) -> String {
 }
 
 fn extract_video_frame(path: &Path) -> Option<(Vec<u8>, usize, usize)> {
+    let input_arg = ffmpeg_input_arg(path);
     let out = Command::new("ffmpeg")
         .args(["-loglevel", "error", "-ss", "00:00:01", "-i"])
-        .arg(path)
+        .arg(&input_arg)
         .args([
             "-frames:v",
             "1",
@@ -448,9 +466,10 @@ fn extract_video_frame(path: &Path) -> Option<(Vec<u8>, usize, usize)> {
 }
 
 fn extract_audio_cover_or_waveform(path: &Path) -> Option<(Vec<u8>, usize, usize)> {
+    let input_arg = ffmpeg_input_arg(path);
     let cover_out = Command::new("ffmpeg")
         .args(["-loglevel", "error", "-i"])
-        .arg(path)
+        .arg(&input_arg)
         .args([
             "-an",
             "-vcodec",
@@ -476,7 +495,7 @@ fn extract_audio_cover_or_waveform(path: &Path) -> Option<(Vec<u8>, usize, usize
 
     let wave_out = Command::new("ffmpeg")
         .args(["-loglevel", "error", "-t", "60", "-i"])
-        .arg(path)
+        .arg(&input_arg)
         .args([
             "-filter_complex",
             "showwavespic=s=560x140:colors=#3daee9",
@@ -505,6 +524,7 @@ fn extract_audio_cover_or_waveform(path: &Path) -> Option<(Vec<u8>, usize, usize
 type FfprobeMetadata = (Vec<(String, String)>, f64, Option<(u32, u32)>);
 
 fn extract_ffprobe_metadata(path: &Path) -> FfprobeMetadata {
+    let input_arg = ffmpeg_input_arg(path);
     let Ok(out) = Command::new("ffprobe")
         .args([
             "-v",
@@ -513,8 +533,9 @@ fn extract_ffprobe_metadata(path: &Path) -> FfprobeMetadata {
             "json",
             "-show_format",
             "-show_streams",
+            "--",
         ])
-        .arg(path)
+        .arg(&input_arg)
         .output()
     else {
         return (Vec::new(), 0.0, None);
@@ -594,4 +615,59 @@ fn extract_ffprobe_metadata(path: &Path) -> FfprobeMetadata {
     }
 
     (pairs, duration_secs, video_dims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ffmpeg_input_arg_prefixes_file_scheme() {
+        assert_eq!(
+            ffmpeg_input_arg(Path::new("http:evil.mp4")),
+            "file:http:evil.mp4"
+        );
+        assert_eq!(
+            ffmpeg_input_arg(Path::new("-leading-dash.mp4")),
+            "file:-leading-dash.mp4"
+        );
+    }
+
+    #[test]
+    fn test_stream_state_isolation_prevents_old_stream_killing_new_children() {
+        let old_stream = StreamState::new();
+        let new_stream = StreamState::new();
+
+        let old_child = Command::new("sleep").arg("10").spawn().unwrap();
+        assert!(old_stream.push_or_kill(vec![old_child]));
+
+        // Simulate start_stream() stopping old_stream and spawning a new stream
+        let old_drained = old_stream.stop_and_drain();
+        kill_children(old_drained);
+
+        let new_child = Command::new("sleep").arg("10").spawn().unwrap();
+        assert!(new_stream.push_or_kill(vec![new_child]));
+
+        // Simulate the exiting old stream thread running its cleanup
+        old_stream.stop_and_kill();
+
+        // New stream's child must still be alive
+        {
+            let mut list = new_stream.children.lock().unwrap();
+            assert_eq!(list.len(), 1);
+            assert!(
+                list[0].try_wait().unwrap().is_none(),
+                "old stream cleanup must not kill new stream's child"
+            );
+        }
+
+        // Pushing into an already-stopped stream must immediately kill the child
+        let late_child = Command::new("sleep").arg("10").spawn().unwrap();
+        assert!(!old_stream.push_or_kill(vec![late_child]));
+        assert!(old_stream.children.lock().unwrap().is_empty());
+
+        // Clean up new stream's child
+        new_stream.stop_and_kill();
+        assert!(new_stream.children.lock().unwrap().is_empty());
+    }
 }

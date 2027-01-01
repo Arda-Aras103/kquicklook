@@ -263,7 +263,7 @@ pub fn run_dolphin_space_bridge() {
         }
 
         last_trigger = Some((path.clone(), Instant::now()));
-        if let Ok(mut child) = Command::new(&exe_path).arg(&path).spawn() {
+        if let Ok(mut child) = Command::new(&exe_path).arg("--").arg(&path).spawn() {
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
