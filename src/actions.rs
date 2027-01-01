@@ -2,11 +2,7 @@ use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-const MAX_INLINE_BYTES: u64 = 14 * 1024 * 1024;
-const DEFAULT_GEMINI_MODEL: &str = "gemini-helium";
 
 /// Resolve the Obsidian inbox file path (`$LYNKEUS_INBOX` or `~/antigravity/notes/00-inbox.md`).
 pub fn resolve_inbox_path() -> PathBuf {
@@ -63,86 +59,6 @@ pub fn append_to_inbox(file_path: &Path, inbox_path: &Path) -> Result<String, St
     Ok(format!("Added {name} to 00-inbox.md"))
 }
 
-/// Block private/PII directories (`notes/30-reports/`, `context/`, `~/Documents/`) from external API calls.
-pub fn is_private_path(path: &Path) -> bool {
-    let canonical = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    if let Ok(home) = env::var("HOME") {
-        let docs = PathBuf::from(&home).join("Documents");
-        if canonical == docs || canonical.starts_with(&docs) {
-            return true;
-        }
-    }
-    let parts: Vec<&str> = canonical
-        .components()
-        .filter_map(|c| c.as_os_str().to_str())
-        .collect();
-    if parts.windows(2).any(|w| w == ["notes", "30-reports"]) {
-        return true;
-    }
-    parts.iter().any(|&p| p == "context")
-}
-
-fn resolve_gemini_bin() -> PathBuf {
-    if let Ok(custom) = env::var("GEMINI_API_BIN") {
-        let trimmed = custom.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    if let Ok(home) = env::var("HOME") {
-        let local_bin = PathBuf::from(home).join(".local/bin/gemini-api");
-        if local_bin.is_file() {
-            return local_bin;
-        }
-    }
-    PathBuf::from("gemini-api")
-}
-
-/// Summarize a local file using `gemini-api analyze -m gemini-helium`.
-pub fn summarize_with_gemini(path: &Path) -> Result<String, String> {
-    if path.is_dir() {
-        return Err("AI summary supports files only (not directories).".to_string());
-    }
-    if is_private_path(path) {
-        return Err("Blocked: private/PII path (notes/30-reports, context, or ~/Documents).".to_string());
-    }
-    let meta = fs::metadata(path).map_err(|e| format!("read file metadata: {e}"))?;
-    if meta.len() > MAX_INLINE_BYTES {
-        return Err(format!(
-            "File too large for inline summary ({:.1} MB > 14 MB limit).",
-            meta.len() as f64 / (1024.0 * 1024.0)
-        ));
-    }
-
-    let bin = resolve_gemini_bin();
-    let output = Command::new(&bin)
-        .arg("analyze")
-        .arg("-m")
-        .arg(DEFAULT_GEMINI_MODEL)
-        .arg("-i")
-        .arg(path)
-        .arg("Summarize this file concisely in 4-6 bullet points using only what is in the file.")
-        .output()
-        .map_err(|e| format!("failed to run {}: {e}", bin.display()))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let detail = if !stderr.is_empty() { stderr } else { stdout };
-        return Err(if detail.is_empty() {
-            format!("gemini-api exited with {}", output.status)
-        } else {
-            detail
-        });
-    }
-
-    let summary = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if summary.is_empty() {
-        return Err("gemini-api returned an empty summary.".to_string());
-    }
-    Ok(summary)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,20 +87,5 @@ mod tests {
         assert!(content.contains("[lecture.pdf](file://"));
 
         let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn test_is_private_path_blocks_reports_and_context() {
-        assert!(is_private_path(Path::new("/tmp/ws/notes/30-reports/career.md")));
-        assert!(is_private_path(Path::new("/tmp/ws/context/prefs.md")));
-        assert!(!is_private_path(Path::new("/tmp/ws/notes/10-courses/os.md")));
-    }
-
-    #[test]
-    fn test_summarize_blocks_dir_and_private() {
-        let err = summarize_with_gemini(&env::temp_dir()).unwrap_err();
-        assert!(err.contains("directories"));
-        let err_priv = summarize_with_gemini(Path::new("/tmp/ws/notes/30-reports/career.md")).unwrap_err();
-        assert!(err_priv.contains("Blocked"));
     }
 }
