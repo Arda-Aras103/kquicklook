@@ -1,3 +1,4 @@
+use crate::actions;
 use crate::markdown;
 use crate::navigation;
 use crate::preview::media::{format_duration, VideoPlayer};
@@ -39,6 +40,13 @@ pub struct QuickLookApp {
     load_gen: u64,
     load_tx: Sender<(u64, PreviewContent)>,
     load_rx: Receiver<(u64, PreviewContent)>,
+    status_toast: Option<(String, Color32, std::time::Instant)>,
+    summary_open: bool,
+    summary_loading: bool,
+    summary_text: Option<Result<String, String>>,
+    summary_gen: u64,
+    summary_tx: Sender<(u64, Result<String, String>)>,
+    summary_rx: Receiver<(u64, Result<String, String>)>,
 }
 
 impl QuickLookApp {
@@ -47,6 +55,7 @@ impl QuickLookApp {
         let (siblings, sibling_index) = navigation::scan_siblings(&canonical);
         let metadata = FileMetadata::from_path(&canonical);
         let (load_tx, load_rx) = mpsc::channel();
+        let (summary_tx, summary_rx) = mpsc::channel();
 
         let mut app = Self {
             ctx,
@@ -72,6 +81,13 @@ impl QuickLookApp {
             load_gen: 0,
             load_tx,
             load_rx,
+            status_toast: None,
+            summary_open: false,
+            summary_loading: false,
+            summary_text: None,
+            summary_gen: 0,
+            summary_tx,
+            summary_rx,
         };
         app.start_load(1);
         app
@@ -208,7 +224,62 @@ impl QuickLookApp {
 
         self.metadata = FileMetadata::from_path(&canonical);
         self.current_path = canonical;
+        self.summary_gen += 1;
+        self.summary_open = false;
+        self.summary_loading = false;
+        self.summary_text = None;
         self.start_load(1);
+    }
+
+    fn send_to_inbox(&mut self) {
+        let inbox = actions::resolve_inbox_path();
+        match actions::append_to_inbox(&self.current_path, &inbox) {
+            Ok(msg) => {
+                self.status_toast = Some((
+                    msg,
+                    Color32::from_rgb(158, 206, 106),
+                    std::time::Instant::now(),
+                ));
+            }
+            Err(err) => {
+                self.status_toast = Some((
+                    format!("Inbox error: {err}"),
+                    Color32::from_rgb(247, 118, 142),
+                    std::time::Instant::now(),
+                ));
+            }
+        }
+    }
+
+    fn trigger_summary(&mut self) {
+        if self.summary_open && !self.summary_loading {
+            self.summary_open = false;
+            return;
+        }
+        self.summary_open = true;
+        if self.summary_loading || self.summary_text.is_some() {
+            return;
+        }
+        self.summary_gen += 1;
+        self.summary_loading = true;
+        let gen = self.summary_gen;
+        let tx = self.summary_tx.clone();
+        let ctx = self.ctx.clone();
+        let path = self.current_path.clone();
+        thread::spawn(move || {
+            let res = actions::summarize_with_gemini(&path);
+            let _ = tx.send((gen, res));
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_summary(&mut self) {
+        while let Ok((gen, res)) = self.summary_rx.try_recv() {
+            if gen == self.summary_gen {
+                self.summary_text = Some(res);
+                self.summary_loading = false;
+            }
+        }
     }
 
     fn navigate_sibling(&mut self, delta: isize) {
@@ -268,6 +339,8 @@ impl QuickLookApp {
         let mut zoom_delta: f32 = 0.0;
         let mut toggle_pause = false;
         let mut toggle_mute = false;
+        let mut inbox_requested = false;
+        let mut summary_requested = false;
 
         ctx.input(|i| {
             if i.key_pressed(Key::Space) || i.key_pressed(Key::Escape) || i.key_pressed(Key::Q) {
@@ -294,6 +367,12 @@ impl QuickLookApp {
             if i.key_pressed(Key::M) {
                 toggle_mute = true;
             }
+            if i.key_pressed(Key::I) {
+                inbox_requested = true;
+            }
+            if i.key_pressed(Key::S) {
+                summary_requested = true;
+            }
         });
 
         if close_requested {
@@ -303,6 +382,12 @@ impl QuickLookApp {
         if open_external {
             self.open_with_default_app(ctx);
             return;
+        }
+        if inbox_requested {
+            self.send_to_inbox();
+        }
+        if summary_requested {
+            self.trigger_summary();
         }
         if toggle_pause {
             if let Some(player) = &mut self.video_player {
@@ -357,6 +442,7 @@ impl eframe::App for QuickLookApp {
 
         self.handle_shortcuts(ctx);
         self.poll_loader();
+        self.poll_summary();
         self.upload_texture();
 
         // Top Header Bar (Draggable QuickLook Header)
@@ -417,6 +503,28 @@ impl eframe::App for QuickLookApp {
                             self.open_with_default_app(ctx);
                         }
 
+                        if ui
+                            .button(
+                                RichText::new("AI")
+                                    .color(Color32::from_rgb(187, 154, 247)),
+                            )
+                            .on_hover_text("Summarize with Gemini (S)")
+                            .clicked()
+                        {
+                            self.trigger_summary();
+                        }
+
+                        if ui
+                            .button(
+                                RichText::new("Inbox")
+                                    .color(Color32::from_rgb(158, 206, 106)),
+                            )
+                            .on_hover_text("Send to Obsidian 00-inbox.md (I)")
+                            .clicked()
+                        {
+                            self.send_to_inbox();
+                        }
+
                         // Zoom controls for Image or PDF
                         if matches!(
                             self.preview,
@@ -442,25 +550,37 @@ impl eframe::App for QuickLookApp {
             });
 
         // Bottom Status Bar (File Size, Type, Modified Date, Shortcut Hints)
+        if let Some((_, _, started)) = &self.status_toast {
+            if started.elapsed() >= std::time::Duration::from_millis(3500) {
+                self.status_toast = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            }
+        }
+
         egui::TopBottomPanel::bottom("status_bar")
             .exact_height(28.0)
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}  •  {}  •  {}",
-                            self.metadata.kind_label,
-                            self.metadata.human_size,
-                            self.metadata.modified_str
-                        ))
-                        .size(12.0)
-                        .color(Color32::from_rgb(169, 177, 214)),
-                    );
+                    if let Some((msg, color, _)) = &self.status_toast {
+                        ui.label(RichText::new(msg).size(12.0).strong().color(*color));
+                    } else {
+                        ui.label(
+                            RichText::new(format!(
+                                "{}  •  {}  •  {}",
+                                self.metadata.kind_label,
+                                self.metadata.human_size,
+                                self.metadata.modified_str
+                            ))
+                            .size(12.0)
+                            .color(Color32::from_rgb(169, 177, 214)),
+                        );
+                    }
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             RichText::new(format!(
-                                "[{}/{}]  Space/Esc: Close  •  ←/→: Navigate  •  Enter: Open",
+                                "[{}/{}]  Space/Esc: Close  •  ←/→: Nav  •  I: Inbox  •  S: AI  •  Enter: Open",
                                 self.sibling_index + 1,
                                 self.siblings.len()
                             ))
@@ -470,6 +590,79 @@ impl eframe::App for QuickLookApp {
                     });
                 });
             });
+
+        // Collapsible AI Summary Panel (opened via S or AI button)
+        if self.summary_open {
+            egui::TopBottomPanel::bottom("ai_summary_panel")
+                .resizable(true)
+                .default_height(180.0)
+                .min_height(90.0)
+                .max_height(360.0)
+                .show(ctx, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new("AI Summary (gemini-helium)")
+                                .strong()
+                                .size(13.0)
+                                .color(Color32::from_rgb(187, 154, 247)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button(
+                                    RichText::new("×").color(Color32::from_rgb(247, 118, 142)),
+                                )
+                                .on_hover_text("Close Summary (S)")
+                                .clicked()
+                            {
+                                self.summary_open = false;
+                            }
+                            if let Some(Ok(text)) = &self.summary_text {
+                                if ui.small_button("Copy").clicked() {
+                                    ctx.copy_text(text.clone());
+                                    self.status_toast = Some((
+                                        "Summary copied".to_string(),
+                                        Color32::from_rgb(122, 162, 247),
+                                        std::time::Instant::now(),
+                                    ));
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                    if self.summary_loading {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Summarizing with Gemini...")
+                                    .color(Color32::from_rgb(169, 177, 214)),
+                            );
+                        });
+                    } else if let Some(res) = &self.summary_text {
+                        egui::ScrollArea::vertical()
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| match res {
+                                Ok(text) => {
+                                    ui.add(
+                                        egui::Label::new(
+                                            RichText::new(text)
+                                                .size(13.0)
+                                                .color(Color32::from_rgb(192, 202, 245)),
+                                        )
+                                        .wrap()
+                                        .selectable(true),
+                                    );
+                                }
+                                Err(err) => {
+                                    ui.label(
+                                        RichText::new(err)
+                                            .size(12.5)
+                                            .color(Color32::from_rgb(247, 118, 142)),
+                                    );
+                                }
+                            });
+                    }
+                });
+        }
 
         // Main Preview Area
         egui::CentralPanel::default().show(ctx, |ui| {
