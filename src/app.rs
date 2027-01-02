@@ -518,7 +518,7 @@ impl eframe::App for QuickLookApp {
                                 self.siblings.len()
                             ))
                             .size(11.5)
-                            .color(Color32::from_rgb(86, 95, 137)),
+                            .color(Color32::from_rgb(130, 139, 184)),
                         );
                     });
                 });
@@ -933,7 +933,7 @@ impl QuickLookApp {
                                             .monospace()
                                             .strong()
                                             .size(12.0)
-                                            .color(Color32::from_rgb(86, 95, 137)),
+                                            .color(Color32::from_rgb(130, 139, 184)),
                                     );
                                     for h in headers {
                                         ui.label(
@@ -951,7 +951,7 @@ impl QuickLookApp {
                                             RichText::new(format!("{}", idx + 1))
                                                 .monospace()
                                                 .size(11.5)
-                                                .color(Color32::from_rgb(86, 95, 137)),
+                                                .color(Color32::from_rgb(130, 139, 184)),
                                         );
                                         for cell in row {
                                             ui.label(

@@ -8,6 +8,6 @@ Icon=document-preview
 Terminal=false
 NoDisplay=true
 Categories=Utility;KDE;Qt;
-MimeType=all/all;inode/directory;
+MimeType=application/octet-stream;inode/directory;
 StartupNotify=false
 StartupWMClass=lynkeus
